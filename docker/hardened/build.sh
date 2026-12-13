@@ -80,6 +80,17 @@ if $start; then
     # Separate fresh defaults: never migrate, remove or chmod old installations.
     export STATE_DIR="${STATE_DIR:-/opt/mp-media}"
     export STRM_DIR="${STRM_DIR:-$STATE_DIR/strm}"
+    # Preserve any existing explicit Compose bind setting. Otherwise select only a
+    # unique RFC1918 address on the default interface, never a public address.
+    if [ -z "${LAN_BIND:-}" ] && [ ! -f "$PWD/.env" ] && [ ! -f "$(dirname "$compose_file")/.env" ]; then
+        LAN_BIND="$(python3 "$root/docker/hardened/deployment_check.py" lan)"
+        export LAN_BIND
+        if [ "$LAN_BIND" = "127.0.0.1" ]; then
+            echo "LAN_BIND=LOCALHOST (no unambiguous private interface)"
+        else
+            echo "LAN_BIND=PRIVATE_INTERFACE"
+        fi
+    fi
     docker compose -f "$compose_file" config --quiet
     for directory in "$STATE_DIR/moviepilot" "$STATE_DIR/emby" "$STRM_DIR"; do
         if [ -L "$directory" ]; then
@@ -100,5 +111,6 @@ if $start; then
     fi
     docker tag "$candidate" moviepilot-local:media
     docker compose -f "$compose_file" up -d
+    python3 "$root/docker/hardened/deployment_check.py" wait "$compose_file"
     echo "LOCAL_MEDIA_SERVICES_STARTED=YES"
 fi

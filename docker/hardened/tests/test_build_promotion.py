@@ -26,6 +26,7 @@ def build(tmp_path):
         'docker/hardened/prepare_bundle.py': 'import pathlib,sys\npathlib.Path(sys.argv[-1]).mkdir()\n',
         'docker/hardened/Dockerfile': 'FROM scratch\n',
         'docker/hardened/verify_build_inputs.py': 'pass\n',
+        'docker/hardened/deployment_check.py': (HERE/'deployment_check.py').read_text(),
         'docker/hardened/compose.yaml': 'services: {}\n',
     })
     bin_dir=tmp_path/'bin'; bin_dir.mkdir()
@@ -36,6 +37,15 @@ import json,os,sys
 from pathlib import Path
 args=sys.argv[1:]
 with open(os.environ['TEST_DOCKER_LOG'],'a') as f: f.write(json.dumps(args)+'\\n')
+if args[0]=='compose' and 'ps' in args:
+    print(args[-1]+'-fixture')
+if args[0]=='inspect':
+    print('running healthy')
+if args[0]=='compose' and 'exec' in args:
+    if 'sh' in args:
+        print('OK')
+    elif 'curl' in args:
+        print(json.dumps({'Id':'fixture','Version':'4.9'}))
 if args[0]=='run' and '--network' in args:
     sys.exit(int(os.getenv('FAIL_SMOKE','0')))
 if args[0]=='run' and '-v' in args:
