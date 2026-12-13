@@ -1,0 +1,40 @@
+# shellcheck shell=bash
+# Reuse an already-built image only when its runtime inputs have not changed.
+select_existing_candidate() {
+    local image_id revision plugin base_inputs expected
+    image_id="$(docker image inspect --format '{{.Id}}' "$candidate")" || return 1
+    if ! [[ "$image_id" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+        echo 'Invalid candidate image ID.' >&2
+        return 1
+    fi
+    revision="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image_id")" || return 1
+    plugin="$(docker image inspect --format '{{index .Config.Labels "org.moviepilot.cloudsubscribe.revision"}}' "$image_id")" || return 1
+    base_inputs="$(docker image inspect --format '{{index .Config.Labels "org.moviepilot.base.inputs"}}' "$image_id")" || return 1
+    expected="v1:${revision}:${resources_commit}:${frontend_version}:${frontend_sha}:standard:local-media"
+    if ! [[ "$revision" =~ ^[0-9a-f]{40}$ && "$plugin" = "$plugin_commit" && "$base_inputs" = "$expected" ]]; then
+        echo 'Candidate source or dependency pins do not match; rebuild required.' >&2
+        return 1
+    fi
+    if ! git -C "$root" merge-base --is-ancestor "$revision" "$head" ||
+        ! git -C "$root" diff --quiet "$revision" "$head" -- . \
+            ':(exclude)docker/hardened/build.sh' \
+            ':(exclude)docker/hardened/resume_candidate.sh' \
+            ':(exclude)docker/hardened/README.md' \
+            ':(exclude)docker/hardened/tests/**'; then
+        echo 'Candidate runtime inputs changed or source revision is unavailable; rebuild required.' >&2
+        return 1
+    fi
+    candidate="$image_id"
+    echo 'CANDIDATE_REUSED=YES'
+}
+
+check_candidate_image() {
+    # The real entrypoint prepares HOME for the runtime UID. This smoke test
+    # bypasses it, so provide an isolated, writable equivalent without chowning
+    # image files or granting root to the test process.
+    docker run --rm --network none --user 1000:1000 \
+        --tmpfs /moviepilot:rw,nosuid,nodev,uid=1000,gid=1000,mode=0700 \
+        -e HOME=/moviepilot \
+        --entrypoint /opt/venv/bin/python "$candidate" -c \
+        'import os; from pathlib import Path; assert os.geteuid() == 1000; assert os.access(Path.home(), os.W_OK | os.X_OK); import httpx, uvicorn, starlette, websocket, requests, p115client; from app.runtime.hardened import enabled; assert enabled(); assert os.access(os.environ["CLOAKBROWSER_BINARY_PATH"], os.X_OK); root=Path("/opt/moviepilot-plugins/plugins.v2/cloudsubscribe"); assert (root/"dist/assets/remoteEntry.js").is_file(); [compile(p.read_bytes(), str(p), "exec") for p in root.rglob("*.py")]'
+}

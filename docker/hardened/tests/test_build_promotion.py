@@ -24,6 +24,7 @@ def build(tmp_path):
         'docker/hardened/build.sh': (HERE/'build.sh').read_text(),
         'docker/hardened/build_proxy.sh': (HERE/'build_proxy.sh').read_text(),
         'docker/hardened/build_base.sh': (HERE/'build_base.sh').read_text(),
+        'docker/hardened/resume_candidate.sh': (HERE/'resume_candidate.sh').read_text(),
         'docker/hardened/prepare_bundle.py': (HERE/'prepare_bundle.py').read_text(),
         'docker/hardened/Dockerfile': 'FROM scratch\n',
         'docker/hardened/verify_build_inputs.py': 'pass\n',

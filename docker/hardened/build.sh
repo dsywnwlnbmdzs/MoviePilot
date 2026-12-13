@@ -3,13 +3,19 @@
 set -euo pipefail
 start=false
 prune_build_cache=false
+resume_candidate=false
 for arg in "$@"; do
     case "$arg" in
         --start) start=true ;;
         --prune-build-cache) prune_build_cache=true ;;
-        *) echo "Usage: build.sh [--start] [--prune-build-cache]" >&2; exit 2 ;;
+        --resume-candidate) resume_candidate=true ;;
+        *) echo "Usage: build.sh [--start] [--prune-build-cache | --resume-candidate]" >&2; exit 2 ;;
     esac
 done
+if $resume_candidate && $prune_build_cache; then
+    echo 'Resume does not need build cache pruning.' >&2
+    exit 2
+fi
 if $start && [ "$(id -u)" -ne 0 ]; then
     echo "Run with sudo to create the new media state directories." >&2
     exit 1
@@ -35,6 +41,10 @@ git -C "$root" diff --quiet HEAD -- || {
     echo "Use a clean committed MP checkout." >&2
     exit 1
 }
+source "$root/docker/hardened/resume_candidate.sh"
+if $resume_candidate; then
+    select_existing_candidate
+else
 work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/mp" "$work/plugin" "$work/overlay"
@@ -79,10 +89,9 @@ docker build "${build_proxy_args[@]}" --build-arg BASE_IMAGE=moviepilot-local:ba
     --label "org.moviepilot.cloudsubscribe.revision=$plugin_commit" \
     -t "$candidate" "$work/overlay"
 docker image inspect "$candidate" --format '{{.Id}}' >/dev/null
+fi
 # Check the actual image offline before starting any persistent service.
-docker run --rm --network none --user 1000:1000 \
-    --entrypoint /opt/venv/bin/python "$candidate" -c \
-    'import os, httpx, uvicorn, starlette, websocket, requests, p115client; from pathlib import Path; from app.runtime.hardened import enabled; assert enabled(); assert os.access(os.environ["CLOAKBROWSER_BINARY_PATH"], os.X_OK); root=Path("/opt/moviepilot-plugins/plugins.v2/cloudsubscribe"); assert (root/"dist/assets/remoteEntry.js").is_file(); [compile(p.read_bytes(), str(p), "exec") for p in root.rglob("*.py")]'
+check_candidate_image
 echo "LOCAL_MEDIA_IMAGE_BUILD=OK"
 if $start; then
     # Separate fresh defaults: never migrate, remove or chmod old installations.
