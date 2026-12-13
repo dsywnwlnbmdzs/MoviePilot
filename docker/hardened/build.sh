@@ -46,15 +46,21 @@ else
 fi
 git -C "$work/plugin" checkout --quiet --detach FETCH_HEAD
 test "$(git -C "$work/plugin" rev-parse HEAD)" = "$plugin_commit"
-# Ephemeral build container only; it is removed after compiling the plugin UI.
+# Mount the repository root: Vite writes ../../plugins.v2/cloudsubscribe/dist/assets.
+# The frontend output must survive the temporary build container.
 docker run --rm --user "$(id -u):$(id -g)" \
     -e HOME=/tmp -e npm_config_cache=/tmp/npm-cache \
-    -v "$work/plugin/frontend/cloudsubscribe:/src" -w /src \
+    -v "$work/plugin:/src" -w /src/frontend/cloudsubscribe \
     node:22.16.0-bookworm-slim sh -euc \
     'npx --yes pnpm@10.25.0 install --frozen-lockfile && npx --yes pnpm@10.25.0 build'
+frontend_dist="$work/plugin/plugins.v2/cloudsubscribe/dist"
+if [ ! -s "$frontend_dist/assets/remoteEntry.js" ]; then
+    echo 'CloudSubscribe frontend output missing from the plugin checkout.' >&2
+    exit 1
+fi
 python3 "$work/mp/docker/hardened/prepare_bundle.py" \
     --plugin-repo "$work/plugin" --plugin-commit "$plugin_commit" \
-    --frontend-dist "$work/plugin/frontend/cloudsubscribe/dist" \
+    --frontend-dist "$frontend_dist" \
     --output "$work/overlay/bundle"
 cp "$work/mp/docker/hardened/Dockerfile" "$work/overlay/Dockerfile"
 cp "$work/mp/docker/hardened/verify_build_inputs.py" "$work/overlay/"

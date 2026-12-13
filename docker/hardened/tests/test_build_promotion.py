@@ -1,6 +1,5 @@
 import os
 from pathlib import Path
-import shutil
 import subprocess
 
 import pytest
@@ -23,7 +22,7 @@ def build(tmp_path):
         'version.py': "FRONTEND_VERSION = 'v3.3.3'\n",
         'docker/Dockerfile': 'FROM scratch\n',
         'docker/hardened/build.sh': (HERE/'build.sh').read_text(),
-        'docker/hardened/prepare_bundle.py': 'import pathlib,sys\npathlib.Path(sys.argv[-1]).mkdir()\n',
+        'docker/hardened/prepare_bundle.py': (HERE/'prepare_bundle.py').read_text(),
         'docker/hardened/Dockerfile': 'FROM scratch\n',
         'docker/hardened/verify_build_inputs.py': 'pass\n',
         'docker/hardened/deployment_check.py': (HERE/'deployment_check.py').read_text(),
@@ -49,9 +48,19 @@ if args[0]=='compose' and 'exec' in args:
 if args[0]=='run' and '--network' in args:
     sys.exit(int(os.getenv('FAIL_SMOKE','0')))
 if args[0]=='run' and '-v' in args:
-    p=Path(args[args.index('-v')+1].split(':',1)[0])/'dist/assets'
-    p.mkdir(parents=True,exist_ok=True)
-    (p/'remoteEntry.js').write_text('export default {};')
+    # Model Vite's actual output relative to its config/work directory.
+    # Anything outside the bind mount disappears with the --rm container.
+    host, mount = args[args.index('-v')+1].split(':',1)
+    cwd = args[args.index('-w')+1]
+    output = Path(os.path.normpath(cwd+'/../../plugins.v2/cloudsubscribe/dist/assets'))
+    if output.is_relative_to(mount) and not os.getenv('MISSING_FRONTEND'):
+        p = Path(host)/output.relative_to(mount)
+        p.mkdir(parents=True,exist_ok=True)
+        (p/'remoteEntry.js').write_text('export default {};')
+if args[0]=='build' and 'moviepilot-local:media-candidate' in args:
+    root=Path(args[-1])/'bundle/plugins.v2/cloudsubscribe'
+    assert (root/'dist/assets/remoteEntry.js').read_text()=='export default {};'
+    assert (root/'__init__.py').is_file()
 ''')
     docker.chmod(0o755)
     env={**os.environ,'PATH':str(bin_dir)+os.pathsep+os.environ['PATH'],
@@ -92,3 +101,12 @@ def test_promotion_happens_after_smoke(build):
     promote=calls.index(['tag','moviepilot-local:media-candidate','moviepilot-local:media'])
     start=next(i for i,x in enumerate(calls) if x[0]=='compose' and 'up' in x)
     assert smoke<previous<promote<start
+
+
+def test_missing_frontend_stops_before_image_build(build):
+    _, env, _ = build
+    env['MISSING_FRONTEND'] = '1'
+    r,calls=run(build)
+    assert r.returncode!=0
+    assert 'frontend output missing' in r.stderr
+    assert not any(x[0] in ('build','tag','compose') for x in calls)
