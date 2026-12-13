@@ -9,10 +9,7 @@ No manually prepared wheelhouse, no extra running browser container, no runtime
 plugin or package installation. The script stops on dependency incompatibility.
 It does not start services or change existing media.
 
-After a successful build and candidate review, use the included compose.yaml.
-Create new writable MP, Emby and STRM directories for UID/GID 1000 under /opt/mp-media;
-do not reuse or erase the old Emby config and STRM. Start with
-`sudo docker compose -f docker/hardened/compose.yaml up -d`.
+For an explicitly requested test install, `sudo bash docker/hardened/build.sh --start` also runs an offline image smoke check, creates the separate state directories under /opt/mp-media when absent, and starts the included two-service Compose stack. It refuses existing state directories with unexpected ownership and never changes their ownership or removes old Emby/STRM data. A regular build also runs the image smoke check, but does not start persistent services.
 MP is 3000, Emby is 8096, player front proxy is 8097; raw STRM resolver 9527 is not
 published. Set LAN_BIND to the trusted LAN interface before exposing the services.
 The default binds only localhost. Use CS_DOWNLOAD_HOSTS for the explicitly

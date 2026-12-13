@@ -1,6 +1,17 @@
 #!/usr/bin/env bash
-# Build the two-service media profile from exact committed source, without starting it.
+# Build the local media image; start only when explicitly requested.
 set -euo pipefail
+start=false
+case "${1:-}" in
+    "") ;;
+    --start) start=true ;;
+    *) echo "Usage: build.sh [--start]" >&2; exit 2 ;;
+esac
+if [ "$#" -gt 1 ]; then exit 2; fi
+if $start && [ "$(id -u)" -ne 0 ]; then
+    echo "Run with sudo to create the new media state directories." >&2
+    exit 1
+fi
 export DOCKER_BUILDKIT=1 GIT_TERMINAL_PROMPT=0
 root="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 head="$(git -C "$root" rev-parse HEAD)"
@@ -48,6 +59,30 @@ docker build --build-arg BASE_IMAGE=moviepilot-local:base \
     --label "org.opencontainers.image.revision=$head" \
     --label "org.moviepilot.cloudsubscribe.revision=$plugin_commit" \
     -t moviepilot-local:media "$work/overlay"
-# A build is not a playback acceptance test. Do not start services automatically.
 docker image inspect moviepilot-local:media --format '{{.Id}}' >/dev/null
+# Check the actual image offline before starting any persistent service.
+docker run --rm --network none --user 1000:1000 \
+    --entrypoint /opt/venv/bin/python moviepilot-local:media -c \
+    'import os, httpx, uvicorn, starlette, websocket, requests, p115client; from pathlib import Path; from app.runtime.hardened import enabled; assert enabled(); assert os.access(os.environ["CLOAKBROWSER_BINARY_PATH"], os.X_OK); root=Path("/opt/moviepilot-plugins/plugins.v2/cloudsubscribe"); assert (root/"dist/assets/remoteEntry.js").is_file(); [compile(p.read_bytes(), str(p), "exec") for p in root.rglob("*.py")]'
 echo "LOCAL_MEDIA_IMAGE_BUILD=OK"
+if $start; then
+    # Separate fresh defaults: never migrate, remove or chmod old installations.
+    export STATE_DIR="${STATE_DIR:-/opt/mp-media}"
+    export STRM_DIR="${STRM_DIR:-$STATE_DIR/strm}"
+    docker compose -f "$root/docker/hardened/compose.yaml" config --quiet
+    for directory in "$STATE_DIR/moviepilot" "$STATE_DIR/emby" "$STRM_DIR"; do
+        if [ -L "$directory" ]; then
+            echo "Refusing a symlink state directory." >&2
+            exit 1
+        elif [ -e "$directory" ]; then
+            if [ ! -d "$directory" ] || [ "$(stat -c '%u:%g' "$directory")" != "1000:1000" ]; then
+                echo "Existing media state directory requires ownership review; nothing was changed there." >&2
+                exit 1
+            fi
+        else
+            install -d -m 0750 -o 1000 -g 1000 "$directory"
+        fi
+    done
+    docker compose -f "$root/docker/hardened/compose.yaml" up -d
+    echo "LOCAL_MEDIA_SERVICES_STARTED=YES"
+fi
