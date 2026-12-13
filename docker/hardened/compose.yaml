@@ -9,6 +9,9 @@ services:
       PUID: "1000"
       PGID: "1000"
       UMASK: "022"
+      # Keep internal media traffic direct, even with Docker-injected proxies.
+      NO_PROXY: "localhost,127.0.0.1,::1,emby,moviepilot,${LAN_BIND:-127.0.0.1},${NO_PROXY:-},${no_proxy:-}"
+      no_proxy: "localhost,127.0.0.1,::1,emby,moviepilot,${LAN_BIND:-127.0.0.1},${NO_PROXY:-},${no_proxy:-}"
       MP_HARDENED: "1"
       CS_SCOPED_STRM: "1"
       CS_EMBY_GATEWAY: "1"
@@ -29,6 +32,9 @@ services:
     image: "${EMBY_IMAGE:-emby/embyserver:latest}"
     restart: unless-stopped
     environment:
+      # Keep internal media traffic direct, even with Docker-injected proxies.
+      NO_PROXY: "localhost,127.0.0.1,::1,emby,moviepilot,${LAN_BIND:-127.0.0.1},${NO_PROXY:-},${no_proxy:-}"
+      no_proxy: "localhost,127.0.0.1,::1,emby,moviepilot,${LAN_BIND:-127.0.0.1},${NO_PROXY:-},${no_proxy:-}"
       UID: "1000"
       GID: "1000"
       TZ: Asia/Shanghai

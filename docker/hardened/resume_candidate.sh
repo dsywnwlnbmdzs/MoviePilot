@@ -8,6 +8,8 @@ runtime_compatible() {
             ':(exclude)docker/hardened/build.sh' \
             ':(exclude)docker/hardened/build_base.sh' \
             ':(exclude)docker/hardened/resume_candidate.sh' \
+            ':(exclude)docker/hardened/deployment_check.py' \
+            ':(exclude)docker/hardened/compose.yaml' \
             ':(exclude)docker/hardened/README.md' \
             ':(exclude)docker/hardened/tests/**'
 }

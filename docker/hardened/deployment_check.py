@@ -65,7 +65,9 @@ def probe(compose_file):
     installed = output(*compose, "exec", "-T", "moviepilot", "sh", "-c",
                        'test -f /app/app/plugins/cloudsubscribe/__init__.py && '
                        'test -f /app/app/plugins/cloudsubscribe/dist/assets/remoteEntry.js && printf OK') == "OK"
-    raw = output(*compose, "exec", "-T", "moviepilot", "curl", "-fsS", "--max-time", "4",
+    # The service is internal; Docker client proxy injection and curlrc must
+    # not route the readiness check through an external HTTP proxy.
+    raw = output(*compose, "exec", "-T", "moviepilot", "curl", "-q", "--noproxy", "*", "-fsS", "--max-time", "4",
                  "http://emby:8096/emby/System/Info/Public")
     try:
         info = json.loads(raw)
