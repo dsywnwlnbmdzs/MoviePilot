@@ -491,6 +491,7 @@ class ConfigModel(BaseModel):
     # 云盘配置
     U115_APP_ID: str = Field(default="100197847", description='115 云盘开放平台应用标识')
     U115_AUTH_SERVER: str = Field(default="https://movie-pilot.org", description='115 OAuth2 Server 地址')
+    U115_OAUTH_RELAY_ENABLED: bool = Field(default=False, description='启用115第三方授权中转；默认关闭，开启后授权流程将访问已配置的115 OAuth2服务器，官方设备扫码不受影响')
     ALIPAN_APP_ID: str = Field(default="ac1bf04dc9fd4d9aaabb65b4a668d403", description='阿里云盘开放平台应用标识')
 
     # 系统升级配置

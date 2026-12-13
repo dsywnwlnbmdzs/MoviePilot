@@ -22,7 +22,6 @@ from app.runtime.cache import CacheBackend, FileCache
 from app.runtime.log import logger
 from app.runtime.rate import QpsRateLimiter, RateStats
 from app.runtime.settings import get_runtime_setting
-from app.runtime.hardened import enabled as hardened_enabled
 from app.runtime.stop import runtime_stop_state
 from app.schemas.exception import StorageOperationUncertainError, StorageQueryError
 from app.schemas.file import FileItem as _SchemaFileItem
@@ -604,8 +603,10 @@ class U115Pan(StorageBase, metaclass=Singleton):
 
         :return: 包含 authUrl 和 state 的字典及空错误文本；失败时返回空字典和原因
         """
-        if hardened_enabled():
-            return {}, "加固模式不使用 MP 第三方授权中转，请在 CloudSubscribe 中连接网盘"
+        if get_runtime_setting("U115_OAUTH_RELAY_ENABLED", False) is not True:
+            if self._auth_state.get("state"):
+                self._auth_state.clear()
+            return {}, "115 第三方授权中转已关闭，请在后台开启或使用官方设备授权/CloudSubscribe 扫码"
         try:
             resp = self._request_utils.get_res(
                 f"{get_runtime_setting('U115_AUTH_SERVER')}/u115/auth_url"
@@ -712,8 +713,10 @@ class U115Pan(StorageBase, metaclass=Singleton):
 
         :return: 状态 2 表示成功、-1 表示过期、0 表示等待；失败时返回空字典和错误文本
         """
-        if hardened_enabled():
-            return {}, "加固模式不使用 MP 第三方授权中转，请在 CloudSubscribe 中连接网盘"
+        if get_runtime_setting("U115_OAUTH_RELAY_ENABLED", False) is not True:
+            if self._auth_state.get("state"):
+                self._auth_state.clear()
+            return {}, "115 第三方授权中转已关闭，请在后台开启或使用官方设备授权/CloudSubscribe 扫码"
         state = self._auth_state.get("state")
         if not state:
             return {}, "state为空"
