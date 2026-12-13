@@ -30,6 +30,7 @@ def build(tmp_path):
         'docker/hardened/verify_build_inputs.py': 'pass\n',
         'docker/hardened/prepare_browser.py': 'import pathlib,sys,os\nassert sys.argv[1]=="prefetch"\nif os.getenv("FAIL_BROWSER_PREFETCH"): sys.exit(1)\np=pathlib.Path(sys.argv[2]);p.mkdir();(p/"SHA256SUMS").write_text("fixture")\n',
         'docker/hardened/deployment_check.py': (HERE/'deployment_check.py').read_text(),
+        'docker/hardened/lan_binding.py': (HERE/'lan_binding.py').read_text(),
         'docker/hardened/compose.yaml': 'services: {}\n',
     })
     bin_dir=tmp_path/'bin'; bin_dir.mkdir()
@@ -42,6 +43,8 @@ args=sys.argv[1:]
 with open(os.environ['TEST_DOCKER_LOG'],'a') as f: f.write(json.dumps(args)+'\\n')
 if args[0]=='compose' and 'ps' in args:
     print(args[-1]+'-fixture')
+if args[:2]==['image','inspect'] and '--format' in args and args[args.index('--format')+1]=='{{.Id}}':
+    print('sha256:' + ('a' if args[-1]=='moviepilot-local:media' else 'b')*64)
 if args[0]=='inspect':
     print('running healthy')
 if args[0]=='compose' and 'exec' in args:
@@ -71,7 +74,8 @@ if args[0]=='build' and 'moviepilot-local:media-candidate' in args:
     env={**os.environ,'PATH':str(bin_dir)+os.pathsep+os.environ['PATH'],
          'TEST_DOCKER_LOG':str(log),'MP_PLUGIN_REPO':str(plugin),
          'MP_PLUGIN_COMMIT':git(plugin,'rev-parse','HEAD'),
-         'STATE_DIR':str(tmp_path/'state'),'STRM_DIR':str(tmp_path/'state/strm')}
+         'STATE_DIR':str(tmp_path/'state'),'STRM_DIR':str(tmp_path/'state/strm'),
+         'LAN_BIND':'127.0.0.1'}
     return mp,env,log
 
 

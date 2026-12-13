@@ -99,18 +99,6 @@ if $start; then
     # Separate fresh defaults: never migrate, remove or chmod old installations.
     export STATE_DIR="${STATE_DIR:-/opt/mp-media}"
     export STRM_DIR="${STRM_DIR:-$STATE_DIR/strm}"
-    # Preserve any existing explicit Compose bind setting. Otherwise select only a
-    # unique RFC1918 address on the default interface, never a public address.
-    if [ -z "${LAN_BIND:-}" ] && [ ! -f "$PWD/.env" ] && [ ! -f "$(dirname "$compose_file")/.env" ]; then
-        LAN_BIND="$(python3 "$root/docker/hardened/deployment_check.py" lan)"
-        export LAN_BIND
-        if [ "$LAN_BIND" = "127.0.0.1" ]; then
-            echo "LAN_BIND=LOCALHOST (no unambiguous private interface)"
-        else
-            echo "LAN_BIND=PRIVATE_INTERFACE"
-        fi
-    fi
-    docker compose -f "$compose_file" config --quiet
     for directory in "$STATE_DIR/moviepilot" "$STATE_DIR/emby" "$STRM_DIR"; do
         if [ -L "$directory" ]; then
             echo "Refusing a symlink state directory." >&2
@@ -124,11 +112,20 @@ if $start; then
             install -d -m 0750 -o 1000 -g 1000 "$directory"
         fi
     done
+    # Persist an explicit or previously selected private bind across upgrades,
+    # including temporary upstream checkouts. Never silently downgrade a saved IP.
+    LAN_BIND="$(python3 "$root/docker/hardened/lan_binding.py" "$compose_file" "$STATE_DIR")"
+    export LAN_BIND
+    docker compose -f "$compose_file" config --quiet
     # Promote only after the offline smoke check and state/Compose checks succeed.
-    if docker image inspect moviepilot-local:media >/dev/null 2>&1; then
-        docker tag moviepilot-local:media moviepilot-local:media-previous
+    current_image="$(docker image inspect --format '{{.Id}}' moviepilot-local:media 2>/dev/null || true)"
+    candidate_image="$(docker image inspect --format '{{.Id}}' "$candidate")"
+    if [ "$current_image" != "$candidate_image" ]; then
+        if docker image inspect moviepilot-local:media >/dev/null 2>&1; then
+            docker tag moviepilot-local:media moviepilot-local:media-previous
+        fi
+        docker tag "$candidate" moviepilot-local:media
     fi
-    docker tag "$candidate" moviepilot-local:media
     docker compose -f "$compose_file" up -d
     python3 "$root/docker/hardened/deployment_check.py" wait "$compose_file"
     echo "LOCAL_MEDIA_SERVICES_STARTED=YES"

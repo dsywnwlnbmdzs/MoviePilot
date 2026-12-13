@@ -27,6 +27,7 @@ def repo(tmp_path):
     (p / 'docker/hardened/build.sh').write_text('new pin\n')
     (p / 'docker/hardened/build_base.sh').write_text('host helper\n')
     (p / 'docker/hardened/deployment_check.py').write_text('host readiness probe\n')
+    (p / 'docker/hardened/lan_binding.py').write_text('host bind persistence\n')
     (p / 'docker/hardened/compose.yaml').write_text('host deployment config\n')
     git(p, 'add', '.')
     git(p, 'commit', '-qm', 'host-only update')
