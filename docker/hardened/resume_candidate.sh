@@ -1,7 +1,20 @@
 # shellcheck shell=bash
+# Only these host-side files may change without changing image runtime inputs.
+runtime_compatible() {
+    local older="$1" newer="$2"
+    [[ "$older" =~ ^[0-9a-f]{40}$ && "$newer" =~ ^[0-9a-f]{40}$ ]] &&
+        git -C "$root" merge-base --is-ancestor "$older" "$newer" &&
+        git -C "$root" diff --quiet "$older" "$newer" -- . \
+            ':(exclude)docker/hardened/build.sh' \
+            ':(exclude)docker/hardened/build_base.sh' \
+            ':(exclude)docker/hardened/resume_candidate.sh' \
+            ':(exclude)docker/hardened/README.md' \
+            ':(exclude)docker/hardened/tests/**'
+}
+
 # Reuse an already-built image only when its runtime inputs have not changed.
 select_existing_candidate() {
-    local image_id revision plugin base_inputs expected
+    local image_id revision plugin base_inputs base_revision expected
     image_id="$(docker image inspect --format '{{.Id}}' "$candidate")" || return 1
     if ! [[ "$image_id" =~ ^sha256:[0-9a-f]{64}$ ]]; then
         echo 'Invalid candidate image ID.' >&2
@@ -10,17 +23,14 @@ select_existing_candidate() {
     revision="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$image_id")" || return 1
     plugin="$(docker image inspect --format '{{index .Config.Labels "org.moviepilot.cloudsubscribe.revision"}}' "$image_id")" || return 1
     base_inputs="$(docker image inspect --format '{{index .Config.Labels "org.moviepilot.base.inputs"}}' "$image_id")" || return 1
-    expected="v1:${revision}:${resources_commit}:${frontend_version}:${frontend_sha}:standard:local-media"
-    if ! [[ "$revision" =~ ^[0-9a-f]{40}$ && "$plugin" = "$plugin_commit" && "$base_inputs" = "$expected" ]]; then
+    base_revision="${base_inputs#v1:}"
+    base_revision="${base_revision%%:*}"
+    expected="v1:${base_revision}:${resources_commit}:${frontend_version}:${frontend_sha}:standard:local-media"
+    if ! [[ "$revision" =~ ^[0-9a-f]{40}$ && "$base_revision" =~ ^[0-9a-f]{40}$ && "$plugin" = "$plugin_commit" && "$base_inputs" = "$expected" ]]; then
         echo 'Candidate source or dependency pins do not match; rebuild required.' >&2
         return 1
     fi
-    if ! git -C "$root" merge-base --is-ancestor "$revision" "$head" ||
-        ! git -C "$root" diff --quiet "$revision" "$head" -- . \
-            ':(exclude)docker/hardened/build.sh' \
-            ':(exclude)docker/hardened/resume_candidate.sh' \
-            ':(exclude)docker/hardened/README.md' \
-            ':(exclude)docker/hardened/tests/**'; then
+    if ! runtime_compatible "$base_revision" "$revision" || ! runtime_compatible "$revision" "$head"; then
         echo 'Candidate runtime inputs changed or source revision is unavailable; rebuild required.' >&2
         return 1
     fi

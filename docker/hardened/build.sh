@@ -4,16 +4,18 @@ set -euo pipefail
 start=false
 prune_build_cache=false
 resume_candidate=false
+require_cached_base=false
 for arg in "$@"; do
     case "$arg" in
         --start) start=true ;;
         --prune-build-cache) prune_build_cache=true ;;
         --resume-candidate) resume_candidate=true ;;
-        *) echo "Usage: build.sh [--start] [--prune-build-cache | --resume-candidate]" >&2; exit 2 ;;
+        --require-cached-base) require_cached_base=true ;;
+        *) echo "Usage: build.sh [--start] [--prune-build-cache] [--require-cached-base] [--resume-candidate]" >&2; exit 2 ;;
     esac
 done
-if $resume_candidate && $prune_build_cache; then
-    echo 'Resume does not need build cache pruning.' >&2
+if $resume_candidate && { $prune_build_cache || $require_cached_base; }; then
+    echo 'Resume does not need build or cache options.' >&2
     exit 2
 fi
 if $start && [ "$(id -u)" -ne 0 ]; then
@@ -23,7 +25,7 @@ fi
 export DOCKER_BUILDKIT=1 GIT_TERMINAL_PROMPT=0
 root="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 head="$(git -C "$root" rev-parse HEAD)"
-plugin_commit="${MP_PLUGIN_COMMIT:-1ad9757af208e62e3ed5f521faa3c2ba8410c160}"
+plugin_commit="${MP_PLUGIN_COMMIT:-0e8cc237adc80a0ed08373a0746ede235a5ef467}"
 resources_commit="${MP_RESOURCES_COMMIT:-f70966208477f0850a901c775747df3327ace7b8}"
 frontend_sha="${MP_FRONTEND_SHA256:-88bd86659cde3a97e2f0764e67abcfbdff1f0cbee2dc36432e7f7af0d2496181}"
 frontend_version="${MP_FRONTEND_VERSION:-v3.3.3}"

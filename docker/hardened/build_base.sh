@@ -1,13 +1,22 @@
 # shellcheck shell=bash
-# Reuse only a base built by this script from the exact same reviewed inputs.
+# Reuse only a base built by this script from compatible reviewed runtime inputs.
 # Cleanup is opt-in and runs after the base is safely tagged.
 build_local_base() {
-    local base_key existing
+    local base_key existing base_revision
     base_key="v1:${head}:${resources_commit}:${frontend_version}:${frontend_sha}:standard:local-media"
     existing="$(docker image inspect --format '{{index .Config.Labels "org.moviepilot.base.inputs"}}' moviepilot-local:base 2>/dev/null || true)"
-    if [ "$existing" = "$base_key" ]; then
+    base_revision="${existing#v1:}"
+    base_revision="${base_revision%%:*}"
+    if [ "$existing" = "$base_key" ] || {
+        [[ "$base_revision" =~ ^[0-9a-f]{40}$ && "$existing" = "v1:${base_revision}:${resources_commit}:${frontend_version}:${frontend_sha}:standard:local-media" ]] &&
+        runtime_compatible "$base_revision" "$head"
+    }; then
         echo 'BASE_IMAGE_CACHE=HIT'
     else
+        if [ "${require_cached_base:-false}" = true ]; then
+            echo 'Compatible cached base unavailable; refusing full rebuild.' >&2
+            return 1
+        fi
         docker build "${build_proxy_args[@]}" -f "$work/mp/docker/Dockerfile" \
             --build-arg MP_LOCAL_MEDIA_BUILD=1 \
             --build-arg MOVIEPILOT_PYTHON_VARIANT=standard \
