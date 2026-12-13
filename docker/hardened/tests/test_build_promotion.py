@@ -22,6 +22,7 @@ def build(tmp_path):
         'version.py': "FRONTEND_VERSION = 'v3.3.3'\n",
         'docker/Dockerfile': 'FROM scratch\n',
         'docker/hardened/build.sh': (HERE/'build.sh').read_text(),
+        'docker/hardened/build_proxy.sh': (HERE/'build_proxy.sh').read_text(),
         'docker/hardened/prepare_bundle.py': (HERE/'prepare_bundle.py').read_text(),
         'docker/hardened/Dockerfile': 'FROM scratch\n',
         'docker/hardened/verify_build_inputs.py': 'pass\n',
@@ -110,3 +111,23 @@ def test_missing_frontend_stops_before_image_build(build):
     assert r.returncode!=0
     assert 'frontend output missing' in r.stderr
     assert not any(x[0] in ('build','tag','compose') for x in calls)
+
+
+def test_build_proxy_is_passed_to_both_builds_and_frontend(build):
+    _, env, _ = build
+    for key in list(env):
+        if key.lower() in ('http_proxy', 'https_proxy', 'no_proxy', 'all_proxy'):
+            env.pop(key)
+    env['HTTP_PROXY'] = 'http://example.invalid:7890'
+    env['HTTPS_PROXY'] = 'http://example.invalid:7890'
+    r, calls = run(build)
+    assert r.returncode == 0, r.stderr
+    builds = [x for x in calls if x[0] == 'build']
+    assert len(builds) == 2
+    for call in builds:
+        names = [call[i+1] for i, v in enumerate(call[:-1]) if v == '--build-arg']
+        assert {'http_proxy', 'HTTP_PROXY', 'https_proxy', 'HTTPS_PROXY'} <= set(names)
+    frontend = next(x for x in calls if x[0] == 'run' and '-v' in x)
+    names = [frontend[i+1] for i, v in enumerate(frontend[:-1]) if v == '-e']
+    assert {'http_proxy', 'HTTP_PROXY', 'https_proxy', 'HTTPS_PROXY'} <= set(names)
+    assert not any('example.invalid' in arg for call in calls for arg in call)

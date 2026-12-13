@@ -164,7 +164,8 @@ ENV LANG="C.UTF-8" \
 ENV PATH="${VENV_PATH}/bin:${PATH}"
 
 # 安装系统构建依赖
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get -o Acquire::Retries=3 update \
+    && apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
     build-essential \
     curl \
     busybox \

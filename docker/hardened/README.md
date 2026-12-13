@@ -33,3 +33,5 @@ Do not deploy as a production release yet.
 Local regression: 7 passed using actual temporary Git repositories and simulated Docker/curl commands. Real Docker build and live upstream integration remain unverified.
 
 Deployment check regression: 13/13 passed locally with synthetic interface and service responses. These are not real Docker or LAN acceptance tests. No extra runtime service or required environment setting was added.
+
+If source or dependency downloads require an HTTP proxy, pass standard HTTP_PROXY and HTTPS_PROXY variables to the build command (e.g. `sudo env HTTP_PROXY=http://proxy.example.invalid:7890 HTTPS_PROXY=http://proxy.example.invalid:7890 bash docker/hardened/build.sh --start`). The build normalizes both cases and forwards standard proxy names to the temporary frontend builder and both Docker builds, without adding proxy environment entries to the runtime Compose file or Dockerfile. Registry image pulls are still handled by Docker's daemon. The system build-dependency APT step retries transient downloads. Local isolated proxy-argument tests: 10 passed; real mirror reachability and Docker builds still require host verification.

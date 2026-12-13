@@ -36,6 +36,8 @@ work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/mp" "$work/plugin" "$work/overlay"
 git -C "$root" archive "$head" | tar -xf - -C "$work/mp"
+# Honor caller-supplied proxy variables only during builds; never add them to Compose.
+source "$work/mp/docker/hardened/build_proxy.sh"
 # The reviewed frontend hash is tied to this MP release. Stop on upstream version changes.
 grep -Fxq "FRONTEND_VERSION = '$frontend_version'" "$work/mp/version.py"
 git -C "$work/plugin" init -q
@@ -49,7 +51,7 @@ test "$(git -C "$work/plugin" rev-parse HEAD)" = "$plugin_commit"
 # Mount the repository root: Vite writes ../../plugins.v2/cloudsubscribe/dist/assets.
 # The frontend output must survive the temporary build container.
 docker run --rm --user "$(id -u):$(id -g)" \
-    -e HOME=/tmp -e npm_config_cache=/tmp/npm-cache \
+    -e HOME=/tmp -e npm_config_cache=/tmp/npm-cache "${frontend_proxy_env[@]}" \
     -v "$work/plugin:/src" -w /src/frontend/cloudsubscribe \
     node:22.16.0-bookworm-slim sh -euc \
     'npx --yes pnpm@10.25.0 install --frozen-lockfile && npx --yes pnpm@10.25.0 build'
@@ -64,14 +66,14 @@ python3 "$work/mp/docker/hardened/prepare_bundle.py" \
     --output "$work/overlay/bundle"
 cp "$work/mp/docker/hardened/Dockerfile" "$work/overlay/Dockerfile"
 cp "$work/mp/docker/hardened/verify_build_inputs.py" "$work/overlay/"
-docker build -f "$work/mp/docker/Dockerfile" \
+docker build "${build_proxy_args[@]}" -f "$work/mp/docker/Dockerfile" \
     --build-arg MP_LOCAL_MEDIA_BUILD=1 \
     --build-arg MOVIEPILOT_PYTHON_VARIANT=standard \
     --build-arg MOVIEPILOT_RESOURCES_REF="$resources_commit" \
     --build-arg MOVIEPILOT_FRONTEND_SHA256="$frontend_sha" \
     --label "org.opencontainers.image.revision=$head" \
     -t moviepilot-local:base "$work/mp"
-docker build --build-arg BASE_IMAGE=moviepilot-local:base \
+docker build "${build_proxy_args[@]}" --build-arg BASE_IMAGE=moviepilot-local:base \
     --build-arg CLOUDSUBSCRIBE_COMMIT="$plugin_commit" \
     --label "org.opencontainers.image.revision=$head" \
     --label "org.moviepilot.cloudsubscribe.revision=$plugin_commit" \
