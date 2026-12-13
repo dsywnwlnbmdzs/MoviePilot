@@ -20,13 +20,12 @@ RUN test -f /app/app/runtime/hardened.py \
     && /opt/venv/bin/python /tmp/verify_build_inputs.py dependency-check \
     && /opt/venv/bin/python /tmp/verify_build_inputs.py compare /tmp/base-distributions.json \
     && /opt/venv/bin/python /tmp/verify_build_inputs.py requirements /opt/moviepilot-plugins/plugins.v2/cloudsubscribe/requirements.txt
-# The pinned MP cloakbrowser package prepares its own executable during build.
-RUN mkdir -p /opt/mp-browser \
-    && CLOAKBROWSER_CACHE_DIR=/opt/mp-browser CLOAKBROWSER_AUTO_UPDATE=false \
-        /opt/venv/bin/python -m cloakbrowser install \
-    && CLOAKBROWSER_CACHE_DIR=/opt/mp-browser /opt/venv/bin/python -c 'from cloakbrowser import binary_info; from pathlib import Path; import os; p=Path(binary_info()["binary_path"]).resolve(strict=True); assert p.is_relative_to("/opt/mp-browser") and p.is_file() and os.access(p, os.X_OK); Path("/opt/mp-browser/chrome").symlink_to(p)' \
+# Download only signed official artifacts during build. Curl uses the build proxy
+# and HTTP/1.1, while the pinned CloakBrowser package verifies and extracts them.
+COPY prepare_browser.py /tmp/prepare_browser.py
+RUN /opt/venv/bin/python /tmp/prepare_browser.py \
     && chmod -R a+rX,go-w /opt/moviepilot-plugins /opt/mp-browser /opt/venv \
-    && rm -f /tmp/base-distributions.json /tmp/base-constraints.txt /tmp/verify_build_inputs.py \
+    && rm -f /tmp/base-distributions.json /tmp/base-constraints.txt /tmp/verify_build_inputs.py /tmp/prepare_browser.py \
     && uv cache clean
 ENV MP_HARDENED=1 \
     CLOAKBROWSER_BINARY_PATH=/opt/mp-browser/chrome \

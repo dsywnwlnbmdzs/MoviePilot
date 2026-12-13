@@ -65,7 +65,7 @@ python3 "$work/mp/docker/hardened/prepare_bundle.py" \
     --frontend-dist "$frontend_dist" \
     --output "$work/overlay/bundle"
 cp "$work/mp/docker/hardened/Dockerfile" "$work/overlay/Dockerfile"
-cp "$work/mp/docker/hardened/verify_build_inputs.py" "$work/overlay/"
+cp "$work/mp/docker/hardened/verify_build_inputs.py" "$work/mp/docker/hardened/prepare_browser.py" "$work/overlay/"
 docker build "${build_proxy_args[@]}" -f "$work/mp/docker/Dockerfile" \
     --build-arg MP_LOCAL_MEDIA_BUILD=1 \
     --build-arg MOVIEPILOT_PYTHON_VARIANT=standard \

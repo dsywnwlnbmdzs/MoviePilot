@@ -26,6 +26,7 @@ def build(tmp_path):
         'docker/hardened/prepare_bundle.py': (HERE/'prepare_bundle.py').read_text(),
         'docker/hardened/Dockerfile': 'FROM scratch\n',
         'docker/hardened/verify_build_inputs.py': 'pass\n',
+        'docker/hardened/prepare_browser.py': (HERE/'prepare_browser.py').read_text(),
         'docker/hardened/deployment_check.py': (HERE/'deployment_check.py').read_text(),
         'docker/hardened/compose.yaml': 'services: {}\n',
     })
