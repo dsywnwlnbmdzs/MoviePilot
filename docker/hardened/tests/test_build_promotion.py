@@ -26,7 +26,7 @@ def build(tmp_path):
         'docker/hardened/prepare_bundle.py': (HERE/'prepare_bundle.py').read_text(),
         'docker/hardened/Dockerfile': 'FROM scratch\n',
         'docker/hardened/verify_build_inputs.py': 'pass\n',
-        'docker/hardened/prepare_browser.py': (HERE/'prepare_browser.py').read_text(),
+        'docker/hardened/prepare_browser.py': 'import pathlib,sys,os\nassert sys.argv[1]=="prefetch"\nif os.getenv("FAIL_BROWSER_PREFETCH"): sys.exit(1)\np=pathlib.Path(sys.argv[2]);p.mkdir();(p/"SHA256SUMS").write_text("fixture")\n',
         'docker/hardened/deployment_check.py': (HERE/'deployment_check.py').read_text(),
         'docker/hardened/compose.yaml': 'services: {}\n',
     })
@@ -63,6 +63,7 @@ if args[0]=='build' and 'moviepilot-local:media-candidate' in args:
     root=Path(args[-1])/'bundle/plugins.v2/cloudsubscribe'
     assert (root/'dist/assets/remoteEntry.js').read_text()=='export default {};'
     assert (root/'__init__.py').is_file()
+    assert (Path(args[-1])/'browser-artifacts/SHA256SUMS').read_text()=='fixture'
 ''')
     docker.chmod(0o755)
     env={**os.environ,'PATH':str(bin_dir)+os.pathsep+os.environ['PATH'],
@@ -132,3 +133,11 @@ def test_build_proxy_is_passed_to_both_builds_and_frontend(build):
     names = [frontend[i+1] for i, v in enumerate(frontend[:-1]) if v == '-e']
     assert {'http_proxy', 'HTTP_PROXY', 'https_proxy', 'HTTPS_PROXY'} <= set(names)
     assert not any('example.invalid' in arg for call in calls for arg in call)
+
+
+def test_browser_prefetch_failure_stops_before_docker_build(build):
+    _, env, _ = build
+    env['FAIL_BROWSER_PREFETCH'] = '1'
+    r,calls=run(build)
+    assert r.returncode != 0
+    assert not any(x[0] in ('build','run','tag','compose') for x in calls)

@@ -20,10 +20,11 @@ RUN test -f /app/app/runtime/hardened.py \
     && /opt/venv/bin/python /tmp/verify_build_inputs.py dependency-check \
     && /opt/venv/bin/python /tmp/verify_build_inputs.py compare /tmp/base-distributions.json \
     && /opt/venv/bin/python /tmp/verify_build_inputs.py requirements /opt/moviepilot-plugins/plugins.v2/cloudsubscribe/requirements.txt
-# Download only signed official artifacts during build. Curl uses the build proxy
-# and HTTP/1.1, while the pinned CloakBrowser package verifies and extracts them.
+# Host-prefetched official assets are mounted read-only, not copied into an image layer.
+# Verify and extract without network access.
 COPY prepare_browser.py /tmp/prepare_browser.py
-RUN /opt/venv/bin/python /tmp/prepare_browser.py \
+RUN --network=none --mount=type=bind,source=browser-artifacts,target=/tmp/browser-artifacts,readonly \
+    /opt/venv/bin/python /tmp/prepare_browser.py install /tmp/browser-artifacts \
     && chmod -R a+rX,go-w /opt/moviepilot-plugins /opt/mp-browser /opt/venv \
     && rm -f /tmp/base-distributions.json /tmp/base-constraints.txt /tmp/verify_build_inputs.py /tmp/prepare_browser.py \
     && uv cache clean

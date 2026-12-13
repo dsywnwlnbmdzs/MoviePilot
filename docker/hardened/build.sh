@@ -27,6 +27,7 @@ if ! [[ "$plugin_commit" =~ ^[0-9a-f]{40}$ && "$resources_commit" =~ ^[0-9a-f]{4
 fi
 command -v docker >/dev/null
 command -v python3 >/dev/null
+command -v curl >/dev/null
 docker info --format '{{.ServerVersion}}' >/dev/null
 git -C "$root" diff --quiet HEAD -- || {
     echo "Use a clean committed MP checkout." >&2
@@ -40,6 +41,8 @@ git -C "$root" archive "$head" | tar -xf - -C "$work/mp"
 source "$work/mp/docker/hardened/build_proxy.sh"
 # The reviewed frontend hash is tied to this MP release. Stop on upstream version changes.
 grep -Fxq "FRONTEND_VERSION = '$frontend_version'" "$work/mp/version.py"
+# Fail early on host download errors, and retain verified compressed assets.
+python3 "$work/mp/docker/hardened/prepare_browser.py" prefetch "$work/overlay/browser-artifacts"
 git -C "$work/plugin" init -q
 if [ -n "${MP_PLUGIN_REPO:-}" ]; then
     git -C "$work/plugin" fetch --no-tags "$MP_PLUGIN_REPO" "$plugin_commit"
