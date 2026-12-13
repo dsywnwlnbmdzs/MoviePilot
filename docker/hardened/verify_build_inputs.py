@@ -4,8 +4,11 @@ from __future__ import annotations
 import hashlib
 import importlib.metadata as metadata
 import json
+import os
+import stat
 import subprocess
 import sys
+from itertools import chain
 from pathlib import Path
 
 from packaging.requirements import Requirement
@@ -51,6 +54,31 @@ def verify_dependencies():
         raise ValueError("Unexpected Python dependency check failure")
     check_crcmod_replacement()
     print("DEPENDENCY_CHECK=OK (reviewed oss2/crcmod-plus compatibility)")
+
+
+def seal_permissions(*roots):
+    """Only change modes that need correction; unchanged lower-layer files stay shared."""
+    changed = 0
+    for directory in roots:
+        root = Path(directory)
+        if root.is_symlink() or not root.is_dir():
+            raise ValueError("Invalid permissions root")
+        for path in chain((root,), root.rglob("*")):
+            info = path.lstat()
+            if stat.S_ISLNK(info.st_mode):
+                continue
+            if not (stat.S_ISREG(info.st_mode) or stat.S_ISDIR(info.st_mode)):
+                raise ValueError("Unexpected special file in image dependencies")
+            if info.st_uid != os.geteuid():
+                raise ValueError("Image dependency is not owned by the build user")
+            mode = stat.S_IMODE(info.st_mode)
+            wanted = (mode | 0o444) & ~0o022
+            if stat.S_ISDIR(info.st_mode) or mode & 0o111:
+                wanted |= 0o111
+            if wanted != mode:
+                path.chmod(wanted)
+                changed += 1
+    print(f"IMAGE_PERMISSION_CHANGES={changed}", flush=True)
 
 
 def verify_tree(root, manifest, exempt=()):
@@ -103,6 +131,8 @@ def main():
                 raise ValueError("Direct URL plugin requirements not allowed")
     elif mode == "dependency-check":
         verify_dependencies()
+    elif mode == "seal-permissions":
+        seal_permissions(*args)
     elif mode == "compare":
         current = distributions()
         base = json.loads(Path(args[0]).read_text())

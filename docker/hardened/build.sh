@@ -2,12 +2,14 @@
 # Build the local media image; start only when explicitly requested.
 set -euo pipefail
 start=false
-case "${1:-}" in
-    "") ;;
-    --start) start=true ;;
-    *) echo "Usage: build.sh [--start]" >&2; exit 2 ;;
-esac
-if [ "$#" -gt 1 ]; then exit 2; fi
+prune_build_cache=false
+for arg in "$@"; do
+    case "$arg" in
+        --start) start=true ;;
+        --prune-build-cache) prune_build_cache=true ;;
+        *) echo "Usage: build.sh [--start] [--prune-build-cache]" >&2; exit 2 ;;
+    esac
+done
 if $start && [ "$(id -u)" -ne 0 ]; then
     echo "Run with sudo to create the new media state directories." >&2
     exit 1
@@ -69,13 +71,8 @@ python3 "$work/mp/docker/hardened/prepare_bundle.py" \
     --output "$work/overlay/bundle"
 cp "$work/mp/docker/hardened/Dockerfile" "$work/overlay/Dockerfile"
 cp "$work/mp/docker/hardened/verify_build_inputs.py" "$work/mp/docker/hardened/prepare_browser.py" "$work/overlay/"
-docker build "${build_proxy_args[@]}" -f "$work/mp/docker/Dockerfile" \
-    --build-arg MP_LOCAL_MEDIA_BUILD=1 \
-    --build-arg MOVIEPILOT_PYTHON_VARIANT=standard \
-    --build-arg MOVIEPILOT_RESOURCES_REF="$resources_commit" \
-    --build-arg MOVIEPILOT_FRONTEND_SHA256="$frontend_sha" \
-    --label "org.opencontainers.image.revision=$head" \
-    -t moviepilot-local:base "$work/mp"
+source "$work/mp/docker/hardened/build_base.sh"
+build_local_base
 docker build "${build_proxy_args[@]}" --build-arg BASE_IMAGE=moviepilot-local:base \
     --build-arg CLOUDSUBSCRIBE_COMMIT="$plugin_commit" \
     --label "org.opencontainers.image.revision=$head" \

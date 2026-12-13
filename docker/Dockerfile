@@ -355,7 +355,9 @@ COPY --from=ffmpeg /ffmpeg /ffprobe /usr/local/bin/
 COPY --from=rclone /usr/local/bin/rclone /usr/bin/rclone
 
 # Python 运行环境
-COPY --from=prepare_venv --chmod=777 ${VENV_PATH} ${VENV_PATH}
+# The local hardened fork installs plugin wheels only at build time.
+# Set protected modes in the initial COPY, not a later recursive chmod layer.
+COPY --from=prepare_venv --chmod=755 ${VENV_PATH} ${VENV_PATH}
 COPY --from=prepare_venv /opt/python /opt/python
 COPY --from=uv /uv /usr/local/bin/uv
 
