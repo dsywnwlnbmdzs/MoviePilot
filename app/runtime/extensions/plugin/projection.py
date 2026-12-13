@@ -15,6 +15,7 @@ from app.runtime.extensions.plugin.contracts import (
     PluginNotFoundError,
     supports_plugin_hook,
 )
+from app.runtime import hardened
 from app.runtime.log import logger as default_logger
 from app.runtime.log import wrap_for_plugin_instance
 from app.schemas.plugin import PluginDashboard
@@ -254,6 +255,11 @@ class PluginProjection:
         )
         if bundle_hash:
             remote["bundle_hash"] = bundle_hash
+            # A local rebuild can replace hashed chunks without changing the plugin version.
+            # The versioned entry is immutable, so key it by its actual content as well.
+            if hardened.enabled() and hardened.allowed_plugin(source_plugin_id or plugin_id):
+                separator = "&" if "?" in remote_url else "?"
+                remote["url"] = f"{remote_url}{separator}{urlencode({'build': bundle_hash})}"
         return remote
 
     def _remote_bundle_hash(self, source_plugin_id: str, dist_path: str) -> Optional[str]:
