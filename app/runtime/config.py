@@ -54,6 +54,7 @@ from app.runtime.log import (
     log_settings,
     logger,
 )
+from app.runtime.hardened import LOCKED, enabled as hardened_enabled, matches_locked
 from app.runtime.loop import MainLoopRegistry, main_loop_registry
 from app.runtime.stop import runtime_stop_state
 from app.runtime.version import get_app_version
@@ -1075,6 +1076,13 @@ class Settings(BaseSettings, ConfigModel, LogConfigModel):
             self._secret_fields = protected
         finally:
             _secret_fields_context.reset(token)
+        if hardened_enabled():
+            for key, value in LOCKED.items():
+                setattr(self, key, value)
+            if self.LLM_BASE_URL == "https://api.deepseek.com":
+                self.LLM_BASE_URL = None
+            if self.LLM_MODEL == "deepseek-v4-flash":
+                self.LLM_MODEL = ""
         for path in [self.CONFIG_PATH, self.TEMP_PATH, self.LOG_PATH, self.COOKIE_PATH]:
             if not path.exists():
                 path.mkdir(parents=True, exist_ok=True)
@@ -1299,6 +1307,8 @@ class Settings(BaseSettings, ConfigModel, LogConfigModel):
         :param value: 配置项的新值
         :return: (是否成功 True 成功/False 失败/None 无需更新, 错误信息)
         """
+        if hardened_enabled() and key in LOCKED:
+            return (None, "") if matches_locked(key, value) else (False, "Hardened deployment setting is locked.")
         if not hasattr(self, key):
             return False, f"配置项 '{key}' 不存在"
 

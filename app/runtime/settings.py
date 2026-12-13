@@ -7,6 +7,7 @@ from __future__ import annotations
 import importlib
 from collections.abc import Callable
 from typing import Any
+from app.runtime.hardened import LOCKED, enabled as hardened_enabled, matches_locked
 
 RuntimeSettingProvider = Callable[[str], Any]
 RuntimeSettingUpdater = Callable[[str, Any], tuple[Any, str]]
@@ -54,6 +55,8 @@ def get_runtime_setting(key: str, default: Any = _MISSING) -> Any:
     """
     读取单项运行配置；可选默认值保留旧 `getattr` 容错语义。
     """
+    if hardened_enabled() and key in LOCKED:
+        return LOCKED[key]
     try:
         if _provider is not None:
             return _provider(key)
@@ -68,6 +71,8 @@ def update_runtime_setting(key: str, value: Any) -> tuple[Any, str]:
     """
     更新单项运行配置；启动早期沿用旧 Settings 的兼容写入。
     """
+    if hardened_enabled() and key in LOCKED:
+        return (None, "") if matches_locked(key, value) else (False, "Hardened deployment setting is locked.")
     if _updater is not None:
         return _updater(key, value)
     # 动态导入的 Settings.update_setting 返回成功、失败或无需更新及说明。

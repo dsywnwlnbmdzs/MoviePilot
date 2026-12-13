@@ -1652,6 +1652,14 @@ class LLMHelper:
         normalized_thinking_level = cls._resolve_thinking_level(
             thinking_level=thinking_level,
         )
+        from app.runtime.hardened import enabled as hardened_enabled, validate_responses
+        if hardened_enabled():
+            validate_responses(provider_name, model_name, api_key_value, base_url_value,
+                               get_runtime_setting("LLM_BASE_URL"))
+            api_protocol = "responses"
+            web_search_mode = "disabled"
+            use_proxy = False
+            base_url_preset_value = ""
         runtime_owner = provider_runtime or resolve_llm_provider_runtime()
         runtime = await runtime_owner.resolve_runtime(
             provider_id=provider_name,
@@ -1662,6 +1670,9 @@ class LLMHelper:
             user_agent=user_agent_value,
             use_proxy=use_proxy,
         )
+        if hardened_enabled():
+            validate_responses(provider_name, model_name, api_key_value, runtime.get("base_url"),
+                               get_runtime_setting("LLM_BASE_URL"))
         model_name = runtime.get("model_id") or model_name
         from app.agent.llm.tools import (
             ServerToolRegistry,
