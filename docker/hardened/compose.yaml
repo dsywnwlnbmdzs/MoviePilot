@@ -1,0 +1,39 @@
+name: mp-media
+services:
+  moviepilot:
+    image: moviepilot-local:media
+    pull_policy: never
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      PUID: "1000"
+      PGID: "1000"
+      UMASK: "022"
+      MP_HARDENED: "1"
+      CS_SCOPED_STRM: "1"
+      CS_EMBY_GATEWAY: "1"
+      CS_EMBY_ORIGIN: http://emby:8096
+      CS_EMBY_STRM_ORIGIN: http://moviepilot:9527
+      CS_EMBY_STRM_ROOT: /strm
+      CS_STRM_SCAN_ON_START: "1"
+      CS_STRM_SCAN_CRON: "0 */6 * * *"
+      CS_DOWNLOAD_HOSTS: "${CS_DOWNLOAD_HOSTS:-}"
+      CS_EMBY_DOWNLOAD_HOSTS: "${CS_DOWNLOAD_HOSTS:-}"
+    ports:
+      - "${LAN_BIND:-127.0.0.1}:3000:3000"
+      - "${LAN_BIND:-127.0.0.1}:8097:8097"
+    volumes:
+      - "${STATE_DIR:-/opt/mp-media}/moviepilot:/config"
+      - "${STRM_DIR:-/opt/mp-media/strm}:/strm"
+  emby:
+    image: "${EMBY_IMAGE:-emby/embyserver:latest}"
+    restart: unless-stopped
+    environment:
+      UID: "1000"
+      GID: "1000"
+      TZ: Asia/Shanghai
+    ports:
+      - "${LAN_BIND:-127.0.0.1}:8096:8096"
+    volumes:
+      - "${STATE_DIR:-/opt/mp-media}/emby:/config"
+      - "${STRM_DIR:-/opt/mp-media/strm}:/strm:ro"

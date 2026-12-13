@@ -1,13 +1,33 @@
-# Local media image assembly candidate
+# Two-service local media candidate
 
-This is an intermediate build foundation, not a released or tested Docker image. It does not access an external package registry at runtime.
+One build command from the reviewed MP branch: `sudo bash docker/hardened/build.sh`.
+It builds the MP base and the single CloudSubscribe plugin from fixed source commits,
+compiles the plugin UI using the frozen pnpm lockfile, resolves plugin dependencies with
+all installed MP versions constrained, creates a hash-locked wheel list, verifies
+the result, and prepares the browser from the pinned MP dependency during build.
+No manually prepared wheelhouse, no extra running browser container, no runtime
+plugin or package installation. The script stops on dependency incompatibility.
+It does not start services or change existing media.
 
-1. Build the patched MP base from its reviewed source commit with docker/Dockerfile and --build-arg MP_LOCAL_MEDIA_BUILD=1 to omit the official embedded online plugin catalog. The upstream base still has other build-time inputs (including its site resources); review and pin these separately. Build only the standard Python variant initially.
-2. Check out the reviewed CloudSubscribe fork at an exact commit. Build frontend/cloudsubscribe using Node 22 and pnpm 10.25.0 with the committed frozen lockfile in a separate reviewed build environment. Use that exact commit's dist output. The assembler copies plugin source from the Git object database, not the mutable worktree; the caller is responsible for frontend build provenance.
-3. Run prepare_bundle.py with --plugin-repo, --plugin-commit, --frontend-dist and --output <build-context>/bundle. The resulting catalog contains exactly CloudSubscribe, its compiled UI and a SHA-256 manifest.
-4. Prepare a reviewed, hash-pinned plugin-wheels.lock and corresponding local wheelhouse for the base image's Python version and architecture. It must include all additional plugin dependencies; the overlay refuses to change the base dependency versions. Also provide a reviewed browser/ tree with executable chrome and browser-manifest.json containing {"sha256": {"relative/file": "sha256..."}}. The manifest is a reproducibility check, not an independent signature. These real build inputs have not yet been produced.
-5. Copy verify_build_inputs.py into that build context. Use BuildKit with docker/hardened/Dockerfile and explicit BASE_IMAGE and CLOUDSUBSCRIBE_COMMIT arguments. The overlay's dependency and validation RUN commands have network disabled. Keep CS_SCOPED_STRM and CS_EMBY_GATEWAY disabled until a test account and media library are configured.
+After a successful build and candidate review, use the included compose.yaml.
+Create new writable MP, Emby and STRM directories for UID/GID 1000 under /opt/mp-media;
+do not reuse or erase the old Emby config and STRM. Start with
+`sudo docker compose -f docker/hardened/compose.yaml up -d`.
+MP is 3000, Emby is 8096, player front proxy is 8097; raw STRM resolver 9527 is not
+published. Set LAN_BIND to the trusted LAN interface before exposing the services.
+The default binds only localhost. Use CS_DOWNLOAD_HOSTS for the explicitly
+reviewed cloud CDN host allowlist; an empty list rejects cloud download links.
+No guessed CDN list or credentials are embedded. Configure your account,
+media roots and custom Responses endpoint in the MP GUI. Enable the plugin
+before scanning. Mount and internal STRM listener are set by the local profile.
+The source media directory structure is preserved under Drive-115/ and Drive-Quark/.
 
-No runtime plugin download, no new service, no browser sidecar. The base and overlay must both be built and tested before use. The auto-upstream candidate workflow, exact wheel/browser lock, deployment compose and migration, egress policy and full MP startup verification remain pending.
-
-Isolated assembler regression: cd docker/hardened && PYTHONPATH=. python -m pytest -q tests. 6 synthetic Git/UI fixtures passed locally. No Docker build has been run.
+Build is still a candidate: no Docker daemon available in the local test environment.
+The locked plugin versions are selected at build time; retain the generated
+lock from an accepted image before treating a rebuild as reproducible. The
+base OS/toolchain images and Emby default tag are not all digest pinned.
+The opaque upstream site module and its resource file are still needed by
+MP startup and included at a pinned resource commit; no assertion of a
+fully PT-free or externally isolated runtime. Host egress enforcement, live
+MP/Emby/cloud tests and automatic upstream candidate rebuilds remain outstanding.
+Do not deploy as a production release yet.

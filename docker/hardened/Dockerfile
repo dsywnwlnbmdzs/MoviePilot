@@ -1,33 +1,33 @@
 # syntax=docker/dockerfile:1
-# Offline overlay on a reviewed patched MP base. Requires BuildKit.
+# Build-only dependency resolution on the reviewed MP base.
 ARG BASE_IMAGE
-FROM ${BASE_IMAGE} AS reviewed_dependencies
+FROM ${BASE_IMAGE}
 USER root
 ARG CLOUDSUBSCRIBE_COMMIT
 COPY bundle/ /opt/moviepilot-plugins/
-COPY plugin-wheels.lock /tmp/plugin-wheels.lock
 COPY verify_build_inputs.py /tmp/verify_build_inputs.py
-RUN --network=none test -f /app/app/runtime/hardened.py \
+RUN test -f /app/app/runtime/hardened.py \
     && /opt/venv/bin/python /tmp/verify_build_inputs.py bundle /opt/moviepilot-plugins "${CLOUDSUBSCRIBE_COMMIT}" \
-    && /opt/venv/bin/python /tmp/verify_build_inputs.py snapshot /tmp/base-distributions.json
-RUN --network=none --mount=type=bind,source=wheelhouse,target=/tmp/wheelhouse,readonly \
-    UV_OFFLINE=1 uv pip install --python /opt/venv/bin/python \
-        --no-index --find-links /tmp/wheelhouse --only-binary :all: --no-deps \
-        --require-hashes -r /tmp/plugin-wheels.lock \
+    && /opt/venv/bin/python /tmp/verify_build_inputs.py snapshot /tmp/base-distributions.json \
+    && /opt/venv/bin/python /tmp/verify_build_inputs.py constraints /tmp/base-constraints.txt \
+    && /opt/venv/bin/python /tmp/verify_build_inputs.py validate-requirements /opt/moviepilot-plugins/plugins.v2/cloudsubscribe/requirements.txt \
+    && UV_OFFLINE=0 uv pip compile --python /opt/venv/bin/python \
+        --constraints /tmp/base-constraints.txt --only-binary :all: --generate-hashes \
+        --no-header --no-annotate -o /opt/moviepilot-plugins/plugin-wheels.lock \
+        /opt/moviepilot-plugins/plugins.v2/cloudsubscribe/requirements.txt \
+    && UV_OFFLINE=0 uv pip install --python /opt/venv/bin/python --only-binary :all: \
+        --no-deps --require-hashes -r /opt/moviepilot-plugins/plugin-wheels.lock \
     && uv pip check --python /opt/venv/bin/python \
     && /opt/venv/bin/python /tmp/verify_build_inputs.py compare /tmp/base-distributions.json \
     && /opt/venv/bin/python /tmp/verify_build_inputs.py requirements /opt/moviepilot-plugins/plugins.v2/cloudsubscribe/requirements.txt
-FROM ${BASE_IMAGE}
-USER root
-COPY --from=reviewed_dependencies /opt/venv/ /opt/venv/
-COPY --from=reviewed_dependencies /opt/moviepilot-plugins/ /opt/moviepilot-plugins/
-COPY browser/ /opt/mp-browser/
-COPY browser-manifest.json /tmp/browser-manifest.json
-COPY verify_build_inputs.py /tmp/verify_build_inputs.py
-RUN --network=none /opt/venv/bin/python /tmp/verify_build_inputs.py browser /opt/mp-browser /tmp/browser-manifest.json \
-    && test -x /opt/mp-browser/chrome \
+# The pinned MP cloakbrowser package prepares its own executable during build.
+RUN mkdir -p /opt/mp-browser \
+    && CLOAKBROWSER_CACHE_DIR=/opt/mp-browser CLOAKBROWSER_AUTO_UPDATE=false \
+        /opt/venv/bin/python -m cloakbrowser install \
+    && CLOAKBROWSER_CACHE_DIR=/opt/mp-browser /opt/venv/bin/python -c 'from cloakbrowser import binary_info; from pathlib import Path; import os; p=Path(binary_info()["binary_path"]).resolve(strict=True); assert p.is_relative_to("/opt/mp-browser") and p.is_file() and os.access(p, os.X_OK); Path("/opt/mp-browser/chrome").symlink_to(p)' \
     && chmod -R a+rX,go-w /opt/moviepilot-plugins /opt/mp-browser /opt/venv \
-    && rm -f /tmp/browser-manifest.json /tmp/verify_build_inputs.py
+    && rm -f /tmp/base-distributions.json /tmp/base-constraints.txt /tmp/verify_build_inputs.py \
+    && uv cache clean
 ENV MP_HARDENED=1 \
     CLOAKBROWSER_BINARY_PATH=/opt/mp-browser/chrome \
     CLOAKBROWSER_AUTO_UPDATE=false \

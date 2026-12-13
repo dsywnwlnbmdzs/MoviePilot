@@ -53,6 +53,16 @@ def main():
         verify_tree(args[0], manifest["sha256"])
     elif mode == "snapshot":
         Path(args[0]).write_text(json.dumps(distributions()))
+    elif mode == "constraints":
+        Path(args[0]).write_text("".join(f"{name}=={version}\n" for name, version in sorted(distributions().items())))
+    elif mode == "validate-requirements":
+        for line in Path(args[0]).read_text().splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            req = Requirement(line)
+            if req.url:
+                raise ValueError("Direct URL plugin requirements not allowed")
     elif mode == "compare":
         current = distributions()
         base = json.loads(Path(args[0]).read_text())
