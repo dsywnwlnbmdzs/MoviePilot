@@ -276,8 +276,11 @@ RUN set -eu; \
 FROM prepare_payload AS prepare_plugins
 
 ARG MOVIEPILOT_PLUGINS_REF="main"
+ARG MP_LOCAL_MEDIA_BUILD="0"
 
 RUN set -eu; \
+    mkdir -p /plugins; \
+    if [ "${MP_LOCAL_MEDIA_BUILD}" = "1" ]; then exit 0; fi; \
     test -n "${MOVIEPILOT_PLUGINS_REF}"; \
     curl -fsSL "https://github.com/jxxghp/MoviePilot-Plugins/archive/${MOVIEPILOT_PLUGINS_REF}.zip" -o /tmp/plugins.zip; \
     busybox unzip -q /tmp/plugins.zip -d /tmp/plugins-src; \
