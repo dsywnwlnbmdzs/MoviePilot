@@ -1396,11 +1396,6 @@
       "group": "cloud_storage",
       "source_file": "app/runtime/config.py"
     },
-    "U115_OAUTH_RELAY_ENABLED": {
-      "description": "启用115第三方授权中转；默认关闭，开启后授权流程将访问已配置的115 OAuth2服务器，官方设备扫码不受影响",
-      "group": "cloud_storage",
-      "source_file": "app/runtime/config.py"
-    },
     "USAGE_STATISTIC_SHARE": {
       "description": "安装版本统计上报",
       "group": "plugins",

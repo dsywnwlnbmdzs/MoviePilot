@@ -9,7 +9,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def method(path, name, *args):
+def method(path, name, *args, bindings=None):
     tree = ast.parse((ROOT / path).read_text(encoding="utf-8"))
     nodes = [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name == name]
     assert len(nodes) == 1, name
@@ -21,6 +21,7 @@ def method(path, name, *args):
         node,
     ], type_ignores=[])
     namespace = {"hardened_enabled": lambda: True}
+    namespace.update(bindings or {})
     exec(compile(ast.fix_missing_locations(module), path, "exec"), namespace)
     result = namespace[name](*args)
     if asyncio.iscoroutine(result):
@@ -56,7 +57,25 @@ def test_no_startup_pt_authentication(name):
     assert method("app/startup/initializers/modules.py", name) is None
 
 
-@pytest.mark.parametrize("name", ["generate_auth_url", "__check_oauth_login"])
-def test_no_native_115_authorization_relay(name):
-    result, error = method("app/modules/filemanager/storages/u115.py", name, SimpleNamespace())
-    assert result == {} and "CloudSubscribe" in error
+@pytest.mark.parametrize("name, endpoint, response, expected", [
+    ("generate_auth_url", "/u115/auth_url",
+     {"success": True, "data": {"auth_url": "https://example.invalid/login", "state": "fixture"}},
+     {"authUrl": "https://example.invalid/login", "state": "fixture"}),
+    ("__check_oauth_login", "/u115/token", {"status": "pending"},
+     {"status": 0, "tip": "等待用户授权"}),
+])
+def test_native_115_relay_remains_available(name, endpoint, response, expected):
+    calls = []
+
+    def get_res(url, **kwargs):
+        calls.append(url)
+        return SimpleNamespace(json=lambda: response)
+
+    owner = SimpleNamespace(_auth_state={"state": "fixture"},
+                            _request_utils=SimpleNamespace(get_res=get_res))
+    result, error = method(
+        "app/modules/filemanager/storages/u115.py", name, owner,
+        bindings={"get_runtime_setting": lambda key: "https://example.invalid"},
+    )
+    assert not error and result == expected
+    assert calls == ["https://example.invalid" + endpoint]
