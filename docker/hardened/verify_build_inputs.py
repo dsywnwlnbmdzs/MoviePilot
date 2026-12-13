@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import importlib.metadata as metadata
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -13,6 +14,43 @@ from packaging.utils import canonicalize_name
 
 def distributions():
     return {canonicalize_name(d.metadata["Name"]): d.version for d in metadata.distributions() if d.metadata.get("Name")}
+
+
+def check_crcmod_replacement():
+    # Match the reviewed upstream lock, not an arbitrary distribution alias.
+    from crcmod.crcmod import _usingExtension
+    from crcmod import mkCrcFun
+    import oss2
+
+    if not _usingExtension:
+        raise ValueError("MP native crcmod implementation unavailable")
+    crc32 = mkCrcFun(0x104C11DB7, initCrc=0, rev=True, xorOut=0xFFFFFFFF)
+    if crc32(b"123456789") != 0xCBF43926:
+        raise ValueError("MP crcmod replacement failed CRC-32 self-test")
+
+
+def verify_dependencies():
+    installed = distributions()
+    if "crcmod-plus" in installed and "crcmod" in installed:
+        raise ValueError("Legacy crcmod must not overwrite MP's crcmod-plus implementation")
+    # The upstream project intentionally excludes oss2 -> crcmod and installs
+    # crcmod-plus instead. uv pip check reads the original wheel METADATA.
+    result = subprocess.run(["uv", "pip", "check", "--python", sys.executable,
+                             "--color", "never", "--no-config", "--offline"],
+                            capture_output=True, text=True)
+    output = result.stdout + "\n" + result.stderr
+    print(output.strip())
+    if result.returncode == 0:
+        return
+    diagnostics = [line.strip() for line in output.splitlines()
+                   if line.strip() and not line.strip().startswith(("Using Python ", "Checked "))]
+    if (result.returncode != 1 or sorted(diagnostics) != sorted([
+            "Found 1 incompatibility",
+            "The package `oss2` requires `crcmod>=1.7`, but it's not installed",
+        ]) or installed.get("oss2") != "2.19.1" or installed.get("crcmod-plus") != "2.3.1"):
+        raise ValueError("Unexpected Python dependency check failure")
+    check_crcmod_replacement()
+    print("DEPENDENCY_CHECK=OK (reviewed oss2/crcmod-plus compatibility)")
 
 
 def verify_tree(root, manifest, exempt=()):
@@ -63,6 +101,8 @@ def main():
             req = Requirement(line)
             if req.url:
                 raise ValueError("Direct URL plugin requirements not allowed")
+    elif mode == "dependency-check":
+        verify_dependencies()
     elif mode == "compare":
         current = distributions()
         base = json.loads(Path(args[0]).read_text())

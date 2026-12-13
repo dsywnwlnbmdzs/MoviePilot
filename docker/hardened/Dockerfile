@@ -17,7 +17,7 @@ RUN test -f /app/app/runtime/hardened.py \
         /opt/moviepilot-plugins/plugins.v2/cloudsubscribe/requirements.txt \
     && UV_OFFLINE=0 uv pip install --python /opt/venv/bin/python --only-binary :all: \
         --no-deps --require-hashes -r /opt/moviepilot-plugins/plugin-wheels.lock \
-    && uv pip check --python /opt/venv/bin/python \
+    && /opt/venv/bin/python /tmp/verify_build_inputs.py dependency-check \
     && /opt/venv/bin/python /tmp/verify_build_inputs.py compare /tmp/base-distributions.json \
     && /opt/venv/bin/python /tmp/verify_build_inputs.py requirements /opt/moviepilot-plugins/plugins.v2/cloudsubscribe/requirements.txt
 # The pinned MP cloakbrowser package prepares its own executable during build.
