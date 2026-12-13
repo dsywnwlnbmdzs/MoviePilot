@@ -26,5 +26,11 @@ base OS/toolchain images and Emby default tag are not all digest pinned.
 The opaque upstream site module and its resource file are still needed by
 MP startup and included at a pinned resource commit; no assertion of a
 fully PT-free or externally isolated runtime. Host egress enforcement, live
-MP/Emby/cloud tests and automatic upstream candidate rebuilds remain outstanding.
+MP/Emby/cloud tests and real upstream candidate rebuilds remain outstanding.
 Do not deploy as a production release yet.
+
+## Local upstream updates (no GitHub Actions)
+
+`sudo bash docker/hardened/update.sh` fetches both hardened forks and their upstream branches into temporary local checkouts. It merges upstream without writing either remote or changing the original checkout, pins the frontend release digest and resource commit, and builds only `moviepilot-local:media-candidate`. A conflict, missing checksum, or failed build/smoke check stops before promotion. `--start` explicitly permits tagging and starting the candidate after the offline check; it retains the previous image tag and uses the original Compose file. Keep the original deployment environment settings when starting. This is not an automatic rollback of application databases or a guarantee of upstream compatibility. Review and test the upstream changes before using `--start` in production. No new workflow, registry publishing, or automatic deployment is configured.
+
+Local regression: 7 passed using actual temporary Git repositories and simulated Docker/curl commands. Real Docker build and live upstream integration remain unverified.

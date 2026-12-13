@@ -15,9 +15,16 @@ fi
 export DOCKER_BUILDKIT=1 GIT_TERMINAL_PROMPT=0
 root="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 head="$(git -C "$root" rev-parse HEAD)"
-plugin_commit="4c84ecfa5743199cf4271996daca00cfa302ec85"
-resources_commit="f70966208477f0850a901c775747df3327ace7b8"
-frontend_sha="88bd86659cde3a97e2f0764e67abcfbdff1f0cbee2dc36432e7f7af0d2496181"
+plugin_commit="${MP_PLUGIN_COMMIT:-4c84ecfa5743199cf4271996daca00cfa302ec85}"
+resources_commit="${MP_RESOURCES_COMMIT:-f70966208477f0850a901c775747df3327ace7b8}"
+frontend_sha="${MP_FRONTEND_SHA256:-88bd86659cde3a97e2f0764e67abcfbdff1f0cbee2dc36432e7f7af0d2496181}"
+frontend_version="${MP_FRONTEND_VERSION:-v3.3.3}"
+compose_file="${MP_DEPLOY_COMPOSE:-$root/docker/hardened/compose.yaml}"
+candidate="moviepilot-local:media-candidate"
+if ! [[ "$plugin_commit" =~ ^[0-9a-f]{40}$ && "$resources_commit" =~ ^[0-9a-f]{40}$ && "$frontend_sha" =~ ^[0-9a-f]{64}$ && "$frontend_version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-\.][A-Za-z0-9.\-]+)?$ ]]; then
+    echo 'Invalid build source pins.' >&2
+    exit 1
+fi
 command -v docker >/dev/null
 command -v python3 >/dev/null
 docker info --format '{{.ServerVersion}}' >/dev/null
@@ -30,9 +37,13 @@ trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/mp" "$work/plugin" "$work/overlay"
 git -C "$root" archive "$head" | tar -xf - -C "$work/mp"
 # The reviewed frontend hash is tied to this MP release. Stop on upstream version changes.
-grep -Fxq "FRONTEND_VERSION = 'v3.3.3'" "$work/mp/version.py"
+grep -Fxq "FRONTEND_VERSION = '$frontend_version'" "$work/mp/version.py"
 git -C "$work/plugin" init -q
-git -C "$work/plugin" fetch --depth=1 https://github.com/dsywnwlnbmdzs/MoviePilot-Plugins.git "$plugin_commit"
+if [ -n "${MP_PLUGIN_REPO:-}" ]; then
+    git -C "$work/plugin" fetch --no-tags "$MP_PLUGIN_REPO" "$plugin_commit"
+else
+    git -C "$work/plugin" fetch --depth=1 https://github.com/dsywnwlnbmdzs/MoviePilot-Plugins.git "$plugin_commit"
+fi
 git -C "$work/plugin" checkout --quiet --detach FETCH_HEAD
 test "$(git -C "$work/plugin" rev-parse HEAD)" = "$plugin_commit"
 # Ephemeral build container only; it is removed after compiling the plugin UI.
@@ -58,18 +69,18 @@ docker build --build-arg BASE_IMAGE=moviepilot-local:base \
     --build-arg CLOUDSUBSCRIBE_COMMIT="$plugin_commit" \
     --label "org.opencontainers.image.revision=$head" \
     --label "org.moviepilot.cloudsubscribe.revision=$plugin_commit" \
-    -t moviepilot-local:media "$work/overlay"
-docker image inspect moviepilot-local:media --format '{{.Id}}' >/dev/null
+    -t "$candidate" "$work/overlay"
+docker image inspect "$candidate" --format '{{.Id}}' >/dev/null
 # Check the actual image offline before starting any persistent service.
 docker run --rm --network none --user 1000:1000 \
-    --entrypoint /opt/venv/bin/python moviepilot-local:media -c \
+    --entrypoint /opt/venv/bin/python "$candidate" -c \
     'import os, httpx, uvicorn, starlette, websocket, requests, p115client; from pathlib import Path; from app.runtime.hardened import enabled; assert enabled(); assert os.access(os.environ["CLOAKBROWSER_BINARY_PATH"], os.X_OK); root=Path("/opt/moviepilot-plugins/plugins.v2/cloudsubscribe"); assert (root/"dist/assets/remoteEntry.js").is_file(); [compile(p.read_bytes(), str(p), "exec") for p in root.rglob("*.py")]'
 echo "LOCAL_MEDIA_IMAGE_BUILD=OK"
 if $start; then
     # Separate fresh defaults: never migrate, remove or chmod old installations.
     export STATE_DIR="${STATE_DIR:-/opt/mp-media}"
     export STRM_DIR="${STRM_DIR:-$STATE_DIR/strm}"
-    docker compose -f "$root/docker/hardened/compose.yaml" config --quiet
+    docker compose -f "$compose_file" config --quiet
     for directory in "$STATE_DIR/moviepilot" "$STATE_DIR/emby" "$STRM_DIR"; do
         if [ -L "$directory" ]; then
             echo "Refusing a symlink state directory." >&2
@@ -83,6 +94,11 @@ if $start; then
             install -d -m 0750 -o 1000 -g 1000 "$directory"
         fi
     done
-    docker compose -f "$root/docker/hardened/compose.yaml" up -d
+    # Promote only after the offline smoke check and state/Compose checks succeed.
+    if docker image inspect moviepilot-local:media >/dev/null 2>&1; then
+        docker tag moviepilot-local:media moviepilot-local:media-previous
+    fi
+    docker tag "$candidate" moviepilot-local:media
+    docker compose -f "$compose_file" up -d
     echo "LOCAL_MEDIA_SERVICES_STARTED=YES"
 fi

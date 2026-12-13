@@ -1,0 +1,84 @@
+import os
+from pathlib import Path
+import shutil
+import subprocess
+
+import pytest
+
+from test_local_update import init, git
+
+HERE = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture
+def build(tmp_path):
+    # Use real local Git trees, with only Docker commands simulated.
+    plugin = init(tmp_path/'plugin', 'main', {
+        'package.v2.json': '{"CloudSubscribe":{"version":"1.7.14"}}',
+        'plugins.v2/cloudsubscribe/__init__.py': 'class CloudSubscribe:\n    plugin_version = "1.7.14"\n',
+        'plugins.v2/cloudsubscribe/requirements.txt': 'numpy>=2\n',
+        'frontend/cloudsubscribe/package.json': '{}\n',
+    })
+    mp = init(tmp_path/'mp', 'v3', {
+        'version.py': "FRONTEND_VERSION = 'v3.3.3'\n",
+        'docker/Dockerfile': 'FROM scratch\n',
+        'docker/hardened/build.sh': (HERE/'build.sh').read_text(),
+        'docker/hardened/prepare_bundle.py': 'import pathlib,sys\npathlib.Path(sys.argv[-1]).mkdir()\n',
+        'docker/hardened/Dockerfile': 'FROM scratch\n',
+        'docker/hardened/verify_build_inputs.py': 'pass\n',
+        'docker/hardened/compose.yaml': 'services: {}\n',
+    })
+    bin_dir=tmp_path/'bin'; bin_dir.mkdir()
+    log=tmp_path/'docker.log'
+    docker=bin_dir/'docker'
+    docker.write_text('''#!/usr/bin/env python3
+import json,os,sys
+from pathlib import Path
+args=sys.argv[1:]
+with open(os.environ['TEST_DOCKER_LOG'],'a') as f: f.write(json.dumps(args)+'\\n')
+if args[0]=='run' and '--network' in args:
+    sys.exit(int(os.getenv('FAIL_SMOKE','0')))
+if args[0]=='run' and '-v' in args:
+    p=Path(args[args.index('-v')+1].split(':',1)[0])/'dist/assets'
+    p.mkdir(parents=True,exist_ok=True)
+    (p/'remoteEntry.js').write_text('export default {};')
+''')
+    docker.chmod(0o755)
+    env={**os.environ,'PATH':str(bin_dir)+os.pathsep+os.environ['PATH'],
+         'TEST_DOCKER_LOG':str(log),'MP_PLUGIN_REPO':str(plugin),
+         'MP_PLUGIN_COMMIT':git(plugin,'rev-parse','HEAD'),
+         'STATE_DIR':str(tmp_path/'state'),'STRM_DIR':str(tmp_path/'state/strm')}
+    return mp,env,log
+
+
+def run(build,*args,fail=False):
+    import json
+    mp,env,log=build
+    env={**env,'FAIL_SMOKE':'1' if fail else '0'}
+    r=subprocess.run(['bash',str(mp/'docker/hardened/build.sh'),*args],env=env,capture_output=True,text=True)
+    return r,[json.loads(line) for line in log.read_text().splitlines()]
+
+
+def test_candidate_build_never_promotes(build):
+    r,calls=run(build)
+    assert r.returncode==0,r.stderr
+    assert any('moviepilot-local:media-candidate' in x and x[0]=='build' for x in calls)
+    assert not any(x[0] in ('tag','compose') for x in calls)
+
+
+@pytest.mark.skipif(os.geteuid()!=0,reason='explicit --start requires root')
+def test_failed_smoke_never_promotes(build):
+    r,calls=run(build,'--start',fail=True)
+    assert r.returncode!=0
+    assert not any(x[0] in ('tag','compose') for x in calls)
+
+
+@pytest.mark.skipif(os.geteuid()!=0,reason='explicit --start requires root')
+def test_promotion_happens_after_smoke(build):
+    r,calls=run(build,'--start')
+    assert r.returncode==0,r.stderr
+    smoke=next(i for i,x in enumerate(calls) if x[0]=='run' and '--network' in x)
+    previous=calls.index(['tag','moviepilot-local:media','moviepilot-local:media-previous'])
+    promote=calls.index(['tag','moviepilot-local:media-candidate','moviepilot-local:media'])
+    start=next(i for i,x in enumerate(calls) if x[0]=='compose' and 'up' in x)
+    assert smoke<previous<promote<start
