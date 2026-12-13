@@ -2,6 +2,8 @@
 """Cache official release assets on the host, verify and extract offline in Docker."""
 from __future__ import annotations
 
+from contextlib import nullcontext
+import fcntl
 import hashlib
 import importlib.metadata
 import os
@@ -13,6 +15,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 
 # GitHub official release asset IDs, sizes and SHA-256 digests for 0.6.5.
 RELEASES = {
@@ -60,20 +63,143 @@ def private_directory(path):
         raise ValueError("Browser cache must be an owner-only directory")
 
 
+PROGRESS_INTERVAL = 5
+STALL_SECONDS = 30
+
+
+def file_size(path):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return 0
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError("Browser download must be a regular file")
+    return info.st_size
+
+
+def preserve_partial(path, size):
+    current = file_size(path)
+    if 2 <= current <= size:
+        with path.open("rb") as stream:
+            if stream.read(2) == b"\x1f\x8b":
+                return current
+    path.unlink(missing_ok=True)
+    return 0
+
+
+def progress(current, size, speed=0):
+    print(f"BROWSER_PROGRESS={current / 1048576:.1f}/{size / 1048576:.1f} MiB "
+          f"({100 * current / size:.1f}%) SPEED={speed / 1024:.0f} KiB/s", flush=True)
+
+
+def run_large(args, destination, size):
+    previous = file_size(destination)
+    last_move = last_report = time.monotonic()
+    progress(previous, size)
+    with subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                          start_new_session=True) as process:
+        try:
+            while True:
+                try:
+                    code = process.wait(timeout=PROGRESS_INTERVAL)
+                except subprocess.TimeoutExpired:
+                    now = time.monotonic()
+                    current = file_size(destination)
+                    if current > size:
+                        raise DownloadError("Browser download exceeds expected size")
+                    if current != previous:
+                        last_move = now
+                    progress(current, size, max(0, current - previous) / max(now - last_report, 0.001))
+                    previous, last_report = current, now
+                    if now - last_move >= STALL_SECONDS:
+                        raise DownloadError("No browser download progress for 30 seconds")
+                else:
+                    progress(file_size(destination), size)
+                    return code
+        except BaseException:
+            if process.poll() is None:
+                process.kill()
+            process.wait()
+            raise
+
+
 def fetch(url, destination, size, api=False):
-    # Small manifests fail quickly. Large files abort on a stalled connection.
+    large = size >= 4096
+    offset = preserve_partial(destination, size) if large else 0
     args = ["curl", "-q", "--fail", "--silent", "--show-error", "--location",
             "--http1.1", "--proto", "=https", "--proto-redir", "=https",
-            "--connect-timeout", "8", "--max-time", "20" if size < 4096 else "600",
+            "--connect-timeout", "8", "--max-time", "600" if large else "20",
             "--max-filesize", str(max(size, 65536)), "--output", str(destination)]
-    if size >= 4096:
+    if large:
         args += ["--speed-limit", "16384", "--speed-time", "20"]
+        if offset:
+            args += ["--continue-at", "-"]
+            print(f"BROWSER_RESUME={offset / 1048576:.1f} MiB", flush=True)
     if api:
         args += ["--header", "Accept: application/octet-stream"]
-    result = subprocess.run([*args, url], capture_output=True)
-    if result.returncode:
-        destination.unlink(missing_ok=True)
-        raise DownloadError(f"curl exit {result.returncode}")
+    try:
+        code = (run_large([*args, url], destination, size) if large else
+                subprocess.run([*args, url], capture_output=True).returncode)
+    except BaseException:
+        if large:
+            preserve_partial(destination, size)
+        else:
+            destination.unlink(missing_ok=True)
+        raise
+    if code:
+        if large:
+            preserve_partial(destination, size)
+            if offset and code in (33, 36):
+                destination.unlink(missing_ok=True)
+                print("BROWSER_RESUME_UNSUPPORTED=RESTART", flush=True)
+                return fetch(url, destination, size, api)
+        else:
+            destination.unlink(missing_ok=True)
+        raise DownloadError(f"curl exit {code}")
+
+
+def download_asset(cache, version, name, asset, archive_name, download):
+    cached = cache / name
+    if matches(cached, asset):
+        print(f"BROWSER_CACHE_HIT={name}", flush=True)
+        return cached
+    aid, size, _ = asset
+    archive = name == archive_name
+    candidates = [
+        (f"https://api.github.com/repos/CloakHQ/cloakbrowser/releases/assets/{aid}", True),
+        (f"https://github.com/CloakHQ/cloakbrowser/releases/download/chromium-v{version}/{name}", False),
+        (f"https://cloakbrowser.dev/chromium-v{version}/{name}", False),
+    ]
+    if archive:
+        partial = cache / ".partial"
+        private_directory(partial)
+        workdir = nullcontext(partial)
+    else:
+        workdir = tempfile.TemporaryDirectory(prefix=".download-", dir=cache)
+    with workdir as work:
+        temp = Path(work) / name
+        if archive:
+            if matches(temp, asset):
+                temp.chmod(0o600)
+                temp.replace(cached)
+                return cached
+            if preserve_partial(temp, size) == size:
+                temp.unlink()
+        for index, (url, api) in enumerate(candidates, 1):
+            print(f"BROWSER_FETCH={name} SOURCE={index}/{len(candidates)}", flush=True)
+            try:
+                download(url, temp, size, api)
+            except DownloadError as error:
+                print(f"BROWSER_FETCH_FAILED={error}", flush=True)
+            if matches(temp, asset):
+                temp.chmod(0o600)
+                temp.replace(cached)
+                return cached
+            if archive and 0 < preserve_partial(temp, size) < size:
+                print(f"BROWSER_PARTIAL_SAVED={file_size(temp)} bytes", flush=True)
+            else:
+                temp.unlink(missing_ok=True)
+        raise DownloadError(f"Unable to obtain verified {name}; Docker build not started")
 
 
 def prefetch(cache, stage, selected, download=fetch):
@@ -81,41 +207,19 @@ def prefetch(cache, stage, selected, download=fetch):
     private_directory(cache)
     cache = cache / version
     private_directory(cache)
-    stage.mkdir(mode=0o700)
-    for name, asset in assets.items():
-        cached = cache / name
-        if not matches(cached, asset):
-            aid, size, _ = asset
-            candidates = [
-                (f"https://api.github.com/repos/CloakHQ/cloakbrowser/releases/assets/{aid}", True),
-                (f"https://github.com/CloakHQ/cloakbrowser/releases/download/chromium-v{version}/{name}", False),
-                (f"https://cloakbrowser.dev/chromium-v{version}/{name}", False),
-            ]
-            with tempfile.TemporaryDirectory(prefix=".download-", dir=cache) as work:
-                temp = Path(work) / name
-                for index, (url, api) in enumerate(candidates, 1):
-                    print(f"BROWSER_FETCH={name} SOURCE={index}/{len(candidates)}", flush=True)
-                    try:
-                        download(url, temp, size, api)
-                    except DownloadError as error:
-                        print(f"BROWSER_FETCH_FAILED={error}", flush=True)
-                        continue
-                    if matches(temp, asset):
-                        temp.chmod(0o600)
-                        temp.replace(cached)
-                        break
-                    # The asset API can return JSON metadata instead of bytes.
-                    # Never cache an unexpected response; try another official URL.
-                    print("BROWSER_ASSET_DIGEST_MISMATCH", flush=True)
-                    temp.unlink(missing_ok=True)
-                else:
-                    raise DownloadError(f"Unable to obtain verified {name}; Docker build not started")
-        else:
-            print(f"BROWSER_CACHE_HIT={name}", flush=True)
+    # A second build cannot write the same resumable download simultaneously.
+    with os.fdopen(os.open(cache / ".lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600), "r+b") as lock:
         try:
-            os.link(cached, stage / name)
-        except OSError:
-            shutil.copyfile(cached, stage / name)
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise DownloadError("Another browser download is already running") from error
+        stage.mkdir(mode=0o700)
+        for name, asset in assets.items():
+            cached = download_asset(cache, version, name, asset, archive_name, download)
+            try:
+                os.link(cached, stage / name)
+            except OSError:
+                shutil.copyfile(cached, stage / name)
     print("BROWSER_ARTIFACTS_READY=YES", flush=True)
 
 

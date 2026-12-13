@@ -3,6 +3,8 @@ import importlib.util
 from pathlib import Path
 from types import SimpleNamespace
 import subprocess
+import sys
+import time
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -13,7 +15,7 @@ browser = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(browser)
 VERSION = '146.0.7680.177.5'
 NAME = 'cloakbrowser-linux-x64.tar.gz'
-PAYLOAD = b'fixture archive'
+PAYLOAD = b'\x1f\x8b' + b'fixture archive' * 512
 
 
 def fixture(root, *, bad_signature=False, wrong_version=False, wrong_checksum=False):
@@ -119,6 +121,7 @@ def test_curl_timeouts_and_tls(monkeypatch, tmp_path, size, api, timeout):
         assert ('--speed-time' in args) == (size >= 4096)
         return subprocess.CompletedProcess(args, 0)
     monkeypatch.setattr(browser.subprocess,'run',run)
+    monkeypatch.setattr(browser, 'run_large', lambda args, dest, size: run(args).returncode)
     browser.fetch('https://example.invalid/file', tmp_path/'file', size, api)
 
 
@@ -127,3 +130,99 @@ def test_bad_cache_permissions_are_rejected(tmp_path):
     _, selected, _, _ = fixture(tmp_path)
     with pytest.raises(ValueError):
         browser.prefetch(cache, tmp_path/'stage', selected)
+
+
+def test_interrupted_archive_is_resumed(tmp_path, capsys):
+    data, selected, _, _ = fixture(tmp_path)
+    cache = tmp_path/'cache'
+    def interrupt(url, dest, size, api):
+        if dest.name == NAME:
+            dest.write_bytes(data[NAME][:1024])
+            raise KeyboardInterrupt
+        dest.write_bytes(data[dest.name])
+    with pytest.raises(KeyboardInterrupt):
+        browser.prefetch(cache, tmp_path/'first', selected, interrupt)
+    partial = cache/VERSION/'.partial'/NAME
+    assert partial.read_bytes() == data[NAME][:1024]
+    def resume(url, dest, size, api):
+        assert dest == partial
+        assert dest.stat().st_size == 1024
+        with dest.open('ab') as stream:
+            stream.write(data[NAME][1024:])
+    stage = tmp_path/'second'
+    browser.prefetch(cache, stage, selected, resume)
+    assert (stage/NAME).read_bytes() == data[NAME]
+    assert not partial.exists()
+
+
+def test_large_fetch_resumes_and_keeps_network_partial(monkeypatch, tmp_path, capsys):
+    dest = tmp_path/'archive'
+    dest.write_bytes(b'\x1f\x8b' + b'a'*1024)
+    def run(args, path, size):
+        assert args[args.index('--continue-at')+1] == '-'
+        with path.open('ab') as f:
+            f.write(b'b'*100)
+        return 28
+    monkeypatch.setattr(browser, 'run_large', run)
+    with pytest.raises(browser.DownloadError, match='curl exit 28'):
+        browser.fetch('https://example.invalid/file', dest, 8192)
+    assert dest.stat().st_size == 1126
+    assert 'BROWSER_RESUME=' in capsys.readouterr().out
+
+
+def test_range_unsupported_restarts_once(monkeypatch, tmp_path):
+    dest = tmp_path/'archive'
+    dest.write_bytes(b'\x1f\x8b' + b'a'*1024)
+    calls = []
+    def run(args, path, size):
+        calls.append('--continue-at' in args)
+        if len(calls) == 1:
+            return 33
+        assert not path.exists()
+        path.write_bytes(b'\x1f\x8b' + b'b'*8190)
+        return 0
+    monkeypatch.setattr(browser, 'run_large', run)
+    browser.fetch('https://example.invalid/file', dest, 8192)
+    assert calls == [True, False]
+    assert dest.stat().st_size == 8192
+
+
+def test_invalid_partial_discarded(tmp_path):
+    path = tmp_path/'partial'
+    path.write_bytes(b'{"metadata": true}')
+    assert browser.preserve_partial(path, 8192) == 0
+    assert not path.exists()
+
+
+def test_real_child_progress(monkeypatch, tmp_path, capsys):
+    dest = tmp_path/'archive'
+    monkeypatch.setattr(browser, 'PROGRESS_INTERVAL', 0.03)
+    monkeypatch.setattr(browser, 'STALL_SECONDS', 1)
+    code = "import sys,time; from pathlib import Path; p=Path(sys.argv[1]); p.write_bytes(b'x'*4096); time.sleep(.12); p.write_bytes(b'x'*8192)"
+    assert browser.run_large([sys.executable, '-c', code, str(dest)], dest, 8192) == 0
+    out = capsys.readouterr().out
+    assert '(50.0%)' in out and '(100.0%)' in out
+
+
+def test_real_child_stall_is_killed(monkeypatch, tmp_path, capsys):
+    dest = tmp_path/'archive'
+    monkeypatch.setattr(browser, 'PROGRESS_INTERVAL', 0.03)
+    monkeypatch.setattr(browser, 'STALL_SECONDS', 0.12)
+    start = time.monotonic()
+    with pytest.raises(browser.DownloadError, match='No browser download progress'):
+        browser.run_large([sys.executable, '-c', 'import time; time.sleep(10)'], dest, 8192)
+    assert time.monotonic() - start < 2
+    assert 'BROWSER_PROGRESS=' in capsys.readouterr().out
+
+
+def test_complete_partial_is_promoted_without_network(tmp_path):
+    data, selected, _, _ = fixture(tmp_path)
+    cache = tmp_path/'cache'
+    for directory in (cache, cache/VERSION, cache/VERSION/'.partial'):
+        directory.mkdir(mode=0o700)
+    for name in ('SHA256SUMS', 'SHA256SUMS.sig'):
+        (cache/VERSION/name).write_bytes(data[name])
+    (cache/VERSION/'.partial'/NAME).write_bytes(data[NAME])
+    stage = tmp_path/'stage'
+    browser.prefetch(cache, stage, selected, lambda *args: pytest.fail('network used'))
+    assert (stage/NAME).read_bytes() == data[NAME]
