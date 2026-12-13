@@ -12,9 +12,7 @@ It does not start services or change existing media.
 For an explicitly requested test install, `sudo bash docker/hardened/build.sh --start` also runs an offline image smoke check, creates the separate state directories under /opt/mp-media when absent, and starts the included two-service Compose stack. It refuses existing state directories with unexpected ownership and never changes their ownership or removes old Emby/STRM data. A regular build also runs the image smoke check, but does not start persistent services.
 MP is 3000, Emby is 8096, player front proxy is 8097; raw STRM resolver 9527 is not
 published. Set LAN_BIND to the trusted LAN interface before exposing the services.
-The default binds only localhost. Use CS_DOWNLOAD_HOSTS for the explicitly
-reviewed cloud CDN host allowlist; an empty list rejects cloud download links.
-No guessed CDN list or credentials are embedded. Configure your account,
+The default binds only localhost. The hardened CloudSubscribe profile includes a limited default list for 115 and Quark download domains. CS_DOWNLOAD_HOSTS is an optional override; unknown destinations are rejected. The defaults are not a live-verified CDN inventory. No credentials are embedded. Configure your account,
 media roots and custom Responses endpoint in the MP GUI. Enable the plugin
 before scanning. Mount and internal STRM listener are set by the local profile.
 The source media directory structure is preserved under Drive-115/ and Drive-Quark/.
