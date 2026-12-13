@@ -7,6 +7,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
+from pathlib import Path
 from typing import Protocol
 
 from app.application.plugin.admission import (
@@ -29,7 +30,7 @@ from app.application.plugin.source import (
     list_effective_online_candidates,
     select_plugin_candidate,
 )
-from app.domain.plugin import PLUGIN_SYSTEM_VERSION_FIELD
+from app.domain.plugin import PLUGIN_SYSTEM_VERSION_FIELD, parse_local_plugin_path
 from app.runtime.hardened import BUNDLE_ROOT, allowed_plugin, enabled as hardened_enabled
 from app.schemas.exception import PluginMutationRejectedError
 
@@ -178,13 +179,12 @@ class PluginInstallGateway:
                     now=self.__clock(),
                 )
                 if hardened_enabled():
-                    from pathlib import Path
-                    from app.adapters.external.plugin.client import PluginMarketClient
                     local = admission.candidate
                     if not isinstance(local, PluginLocalCandidate):
                         raise PluginSourceAdmissionError("Hardened mode rejects online plugin payloads.")
-                    root = PluginMarketClient.parse_local_repo_path(local.repo_url)
-                    if root is None or root.resolve() != Path(BUNDLE_ROOT).resolve():
+                    raw_path = parse_local_plugin_path(local.repo_url)
+                    root = Path(raw_path) if raw_path else None
+                    if root is None or not root.is_absolute() or root.resolve() != Path(BUNDLE_ROOT).resolve():
                         raise PluginSourceAdmissionError("Hardened mode requires the reviewed local bundle.")
                 compatible, message = self.__candidate_compatibility(
                     self._compatibility_candidate(admission.candidate, release_version)

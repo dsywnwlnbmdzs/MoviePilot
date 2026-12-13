@@ -11,3 +11,5 @@ Intended deployment: MP, the CloudSubscribe plugin and Emby, with no plugin clon
 - This is a source candidate, NOT a completed Docker image or deployment script. The read-only bundle, pinned build-time dependencies/browser, network enforcement, closed no-PT site resource handling, AI tool authorization, external endpoint audits, upstream automation and real integration tests remain outstanding. These hooks are not a security boundary for untrusted Python code. Do not use a reused or externally writable application directory. Do not deploy to the public internet.
 
 Source anchors checked against 02e987a8afd779e88e746cd8621f7c4977fb5e02. Tests added under tests/hardened; full MP integration and image build remain required.
+
+Local verification: 22 isolated policy tests passed under Python 3.13.5; the policy/test Git blob hashes match the checked-in files. The sandbox cannot resolve github.com to clone the full repository. The startup installer, full Settings model, LLM SDK, dependency installer and Docker entrypoint have not been integration-tested.
