@@ -229,6 +229,10 @@ function ensure_backend_runtime_dependencies() {
         return 0
     fi
 
+    if [ "${MP_HARDENED:-0}" = "1" ]; then
+        ERROR "Hardened mode: backend dependencies are missing; rebuild the image."
+        exit 1
+    fi
     WARN "→ 检测到后端核心依赖异常，开始尝试恢复主程序依赖..."
     if ! configure_package_route; then
         ERROR "→ 无法选择可用的主程序依赖源，后端无法启动。"
@@ -469,6 +473,14 @@ ONE_SHOT_DEV_UPDATE_FLAG="${CONFIG_DIR}/temp/moviepilot.pending_dev_update"
 SUPERVISOR_RESTART_REQUEST_FILE="${CONFIG_DIR}/temp/moviepilot.pending_supervisor_restart"
 ONE_SHOT_DEV_UPDATE="false"
 MOVIEPILOT_UPDATE_DEV_ORIGINAL="${MOVIEPILOT_UPDATE_DEV}"
+if [ "${MP_HARDENED:-0}" = "1" ]; then
+    export MOVIEPILOT_AUTO_UPDATE=false MOVIEPILOT_UPDATE_DEV=false AUTO_UPDATE_RESOURCE=false
+    export UV_OFFLINE=1 PIP_NO_INDEX=1 CLOAKBROWSER_AUTO_UPDATE=false
+    if [ -f "${ONE_SHOT_DEV_UPDATE_FLAG}" ] || [ -f "${CONFIG_DIR}/temp/moviepilot-update/install.json" ]; then
+        ERROR "Hardened mode: pending upstream update detected; review the old config before starting."
+        exit 1
+    fi
+fi
 if [ -f "${ONE_SHOT_DEV_UPDATE_FLAG}" ]; then
     rm -f "${ONE_SHOT_DEV_UPDATE_FLAG}"
     MOVIEPILOT_UPDATE_DEV="true"
@@ -483,6 +495,10 @@ render_nginx_config
 cd /
 source "${MP_CONTROL_DIR:-/usr/local/lib/moviepilot/control}/update.sh"
 if [ "${MOVIEPILOT_BOOTSTRAP_UPDATE_DONE:-0}" != "1" ]; then
+    if [ "${MP_HARDENED:-0}" = "1" ] && [ -n "$(update_pending_state 2>/dev/null || true)" ]; then
+        ERROR "Hardened mode: pending update transaction; recreate a reviewed image."
+        exit 1
+    fi
     if ! recover_pending_update; then
         ERROR "→ 上一次容器更新未能恢复，停止启动。"
         exit 1
@@ -543,7 +559,14 @@ correct_file_permissions
 if ! prepare_browser_cache_dir; then
     exit 1
 fi
-ensure_browser_kernel
+if [ "${MP_HARDENED:-0}" = "1" ]; then
+    if [ -z "${CLOAKBROWSER_BINARY_PATH:-}" ] || ! gosu moviepilot:moviepilot test -x "${CLOAKBROWSER_BINARY_PATH}"; then
+        ERROR "Hardened mode: provide a prebuilt CloakBrowser executable; runtime download is disabled."
+        exit 1
+    fi
+else
+    ensure_browser_kernel
+fi
 
 # 证书管理
 source "${MP_CONTROL_DIR:-/usr/local/lib/moviepilot/control}/cert.sh"

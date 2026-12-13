@@ -43,6 +43,7 @@ from app.application.plugin.data import DeletePluginDataCommand
 from app.application.plugin.gateway import (
     PluginInstallGateway,
     configure_plugin_install_service,
+    get_plugin_install_service,
 )
 from app.application.plugin.identity import (
     PluginPayloadSourceType,
@@ -154,6 +155,7 @@ from app.runtime.log import logger, normalize_log_expiry, set_plugin_instance_lo
 from app.runtime.loop import main_loop_registry
 from app.runtime.resources import acquire_managed_resource
 from app.runtime.settings import get_runtime_setting
+from app.runtime.hardened import PLUGIN_ID, allowed_plugin, enabled as hardened_enabled
 from app.schemas.exception import PluginMutationRejectedError
 from app.schemas.plugin import PluginInstance, PluginRuntimeStatus
 from app.schemas.types import SystemConfigKey
@@ -1006,10 +1008,32 @@ async def sync_plugins(
             installed_plugins = get_configured_system_config().get(
                 SystemConfigKey.UserInstalledPlugins
             ) or []
-            online_restore_plugins = await _collect_online_restore_plugins(
-                get_plugin_persistence(),
-                installed_plugins,
-            )
+            if hardened_enabled():
+                if any(not allowed_plugin(pid) for pid in installed_plugins):
+                    logger.error("Hardened mode requires a reviewed plugin installation list.")
+                    return False
+                candidates = [p for p in plugin_manager.get_local_repo_plugins()
+                              if allowed_plugin(p.id) and str(p.repo_url or "").startswith("local://")]
+                if len(candidates) != 1:
+                    logger.error("Hardened mode: approved local CloudSubscribe bundle missing or ambiguous.")
+                    return False
+                candidate = candidates[0]
+                ok, _ = await _run_plugin_install_async(
+                    get_plugin_install_service(),
+                    plugin_id=PLUGIN_ID, repo_url=candidate.repo_url,
+                    package_version=getattr(candidate, "package_version", None),
+                    release_version=None, force=True, local_sync=True,
+                    explicit_source=True, startup_token=startup_token,
+                )
+                if not ok:
+                    logger.error("Hardened mode: local CloudSubscribe installation failed.")
+                    return False
+                online_restore_plugins = set()
+            else:
+                online_restore_plugins = await _collect_online_restore_plugins(
+                    get_plugin_persistence(),
+                    installed_plugins,
+                )
             plugin_manager.set_plugin_settling(True)
             return await _sync_plugins_admitted(
                 plugin_manager,

@@ -23,6 +23,7 @@ from app.runtime.extensions.plugin.gil import (
     ignore_gil_fallback,
 )
 from app.runtime.settings import get_runtime_setting
+from app.runtime.hardened import allowed_plugin, enabled as hardened_enabled
 from app.schemas.plugin import PluginInstance, PluginRuntimeStatus
 
 PluginImportPreparer = Callable[..., None]
@@ -217,6 +218,9 @@ class PluginLoader:
         """
         在持有包锁期间验证并导入一个完整的插件目录。
         """
+        if hardened_enabled() and not allowed_plugin(plugin_dir.name):
+            self._logger.warning("Hardened mode skipped an unapproved plugin.")
+            return
         if not (plugin_dir / "__init__.py").exists():
             self._logger.debug(
                 f"跳过插件目录：{plugin_dir.name}（缺少__init__.py）"
@@ -270,6 +274,8 @@ class PluginLoader:
         """
         在实例专属模块命名空间中重新执行源插件代码并返回适配类。
         """
+        if hardened_enabled():
+            return []
         with plugin_package_lock(instance.source_plugin_id):
             return self._load_instance_locked(instance, validator)
 

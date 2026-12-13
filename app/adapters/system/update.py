@@ -28,6 +28,7 @@ from app.foundation.version import compare_version
 from app.runtime.dependencies.profile import runtime_sync_arguments
 from app.runtime.log import logger
 from app.runtime.settings import get_runtime_setting
+from app.runtime.hardened import BLOCKED_UPDATE, enabled as hardened_enabled
 from app.runtime.thread import ThreadHelper
 from app.runtime.version import get_app_version
 from app.schemas.system import SystemUpdateStatus, SystemUpdateTarget, SystemUpdateType
@@ -535,6 +536,8 @@ class SystemUpdateManager(metaclass=SingletonClass):
         """
         手动检查可刷新旧待安装目标；检查失败保留已下载制品并标明失败阶段。
         """
+        if hardened_enabled():
+            return self.get_status()
         targets = (target,) if target else _TARGETS
         for update_target in targets:
             current = self.get_status()
@@ -654,6 +657,8 @@ class SystemUpdateManager(metaclass=SingletonClass):
         """
         资源下载前刷新一次清单并供后台复用；合并更新保留已下载且仍为最新的包。
         """
+        if hardened_enabled():
+            return self.get_status()
         if target not in (*_TARGETS, "all"):
             raise ValueError(f"未知升级类型：{target}")
         with self._lock:
@@ -724,6 +729,8 @@ class SystemUpdateManager(metaclass=SingletonClass):
         """
         全部制品校验成功后原子写入一次安装意图，由宿主发起一次重启。
         """
+        if hardened_enabled():
+            return False, BLOCKED_UPDATE
         if target not in (*_TARGETS, "all"):
             return False, f"未知升级类型：{target}"
         with self._lock:
@@ -772,6 +779,8 @@ class SystemUpdateManager(metaclass=SingletonClass):
         """
         由 Docker root 更新 worker 将已确认制品替换到当前运行目录。
         """
+        if hardened_enabled():
+            return False, BLOCKED_UPDATE
         if not is_docker():
             return False, "当前运行环境不是 Docker"
 

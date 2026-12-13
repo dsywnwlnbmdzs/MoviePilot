@@ -45,6 +45,8 @@ from app.runtime.execution import (
 )
 from app.runtime.log import logger
 from app.runtime.settings import get_runtime_setting
+from app.runtime.hardened import enabled as hardened_enabled
+from app.adapters.system.plugin.preinstalled import verify_preinstalled
 
 
 class _RecoveryState(Enum):
@@ -852,6 +854,8 @@ class PluginRuntimeHealth:
             resolved_dependency_files = tuple(Path(item) for item in dependency_files)
         if not resolved_dependency_files:
             return False, "没有传入插件依赖清单"
+        if hardened_enabled():
+            return verify_preinstalled(resolved_dependency_files)
 
         candidate_dirs = []
         for dependency_file in resolved_dependency_files:
@@ -1093,6 +1097,8 @@ class PluginRuntimeHealth:
             resolved_dependency_files = tuple(Path(item) for item in dependency_files)
         if not resolved_dependency_files:
             return False, "没有传入插件依赖清单"
+        if hardened_enabled():
+            return await asyncio.to_thread(verify_preinstalled, resolved_dependency_files)
 
         candidate_dirs = []
         for dependency_file in resolved_dependency_files:

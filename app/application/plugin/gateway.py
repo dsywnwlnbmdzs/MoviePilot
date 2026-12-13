@@ -30,6 +30,7 @@ from app.application.plugin.source import (
     select_plugin_candidate,
 )
 from app.domain.plugin import PLUGIN_SYSTEM_VERSION_FIELD
+from app.runtime.hardened import BUNDLE_ROOT, allowed_plugin, enabled as hardened_enabled
 from app.schemas.exception import PluginMutationRejectedError
 
 InventoryProvider = Callable[[bool], Awaitable[CandidateInventory]]
@@ -142,6 +143,10 @@ class PluginInstallGateway:
         还提示更新成功。重读只覆盖这些仓库，其余市场仍走缓存。
         """
         plugin_id = self.__source_plugin_id(plugin_id)
+        if hardened_enabled() and (
+            not allowed_plugin(plugin_id) or (repo_url and not repo_url.startswith("local://")) or release_version
+        ):
+            return PluginInstallResult(success=False, message="Hardened mode requires the approved local plugin.", failure_stage="admission")
         try:
             # 安装 ``force`` 只控制载荷覆盖；远程市场索引由市场手动刷新和
             # 定时缓存任务维护，不能让单个插件更新放大全部仓库请求。
@@ -172,6 +177,15 @@ class PluginInstallGateway:
                     identity=identity,
                     now=self.__clock(),
                 )
+                if hardened_enabled():
+                    from pathlib import Path
+                    from app.adapters.external.plugin.client import PluginMarketClient
+                    local = admission.candidate
+                    if not isinstance(local, PluginLocalCandidate):
+                        raise PluginSourceAdmissionError("Hardened mode rejects online plugin payloads.")
+                    root = PluginMarketClient.parse_local_repo_path(local.repo_url)
+                    if root is None or root.resolve() != Path(BUNDLE_ROOT).resolve():
+                        raise PluginSourceAdmissionError("Hardened mode requires the reviewed local bundle.")
                 compatible, message = self.__candidate_compatibility(
                     self._compatibility_candidate(admission.candidate, release_version)
                 )
