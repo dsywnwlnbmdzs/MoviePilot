@@ -73,6 +73,7 @@ from app.runtime.extensions.service import (
     reset_service_config_reader,
 )
 from app.runtime.log import logger
+from app.runtime.hardened import enabled as hardened_enabled
 from app.runtime.settings import (
     get_runtime_setting,
 )
@@ -615,6 +616,8 @@ def user_auth() -> None:
     """
     用户认证检查
     """
+    if hardened_enabled():
+        return
     sites_helper = SitesHelper()
     if sites_helper.auth_level >= 2:
         return
@@ -641,6 +644,8 @@ def check_auth() -> None:
     """
     检查认证状态
     """
+    if hardened_enabled():
+        return
     if SitesHelper().auth_level < 2:
         err_msg = "用户认证失败，站点相关功能将无法使用！"
         MessageHelper().put(f"注意：{err_msg}", title="用户认证", role="system", level="warning")
@@ -944,8 +949,9 @@ async def _initialize_modules() -> HostRuntime:
     # 初始化共享服务端状态
     await MoviePilotServerHelper.async_init_plugin_report()
     await MoviePilotServerHelper.async_init_subscribe_report()
-    MoviePilotServerHelper.get_user_uuid()
-    MoviePilotServerHelper.get_github_user()
+    if not hardened_enabled():
+        MoviePilotServerHelper.get_user_uuid()
+        MoviePilotServerHelper.get_github_user()
     # 初始化AI智能体
     await init_agent()
     # 启动前端服务

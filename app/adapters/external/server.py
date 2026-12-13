@@ -41,6 +41,7 @@ from app.runtime.log import logger
 from app.runtime.loop import main_loop_registry
 from app.runtime.observability import observe_compat_facade
 from app.runtime.settings import get_runtime_setting
+from app.runtime.hardened import enabled as hardened_enabled
 from app.runtime.tasks import get_task_registry
 from app.runtime.version import get_app_version, get_frontend_version
 from app.schemas.media import resolve_media_identity
@@ -267,6 +268,8 @@ class MoviePilotServerHelper:
         :param data: 已绑定当前用户的注册或消息数据
         :return: Server 返回的对象；失败抛出不含凭据或原始响应的 ValueError
         """
+        if hardened_enabled():
+            raise ValueError("Hardened media mode disables external notification relays.")
         server = MoviePilotServerHelper.normalize_relay_url(server)
         allowed = {("GET", "devices"), ("POST", "devices"), ("DELETE", "devices"),
                    ("POST", "pairings"), ("POST", "messages"), ("POST", "instances"),
@@ -395,6 +398,8 @@ class MoviePilotServerHelper:
         """
         获取当前 GitHub 用户名。
         """
+        if hardened_enabled():
+            return ""
         plan = cls._build_github_user_request()
         if plan:
             res = RequestUtils(**plan).get_res("https://api.github.com/user")
@@ -406,6 +411,8 @@ class MoviePilotServerHelper:
         """
         异步获取当前 GitHub 用户名。
         """
+        if hardened_enabled():
+            return ""
         plan = cls._build_github_user_request()
         if plan:
             res = await AsyncRequestUtils(**plan).get_res("https://api.github.com/user")
@@ -2512,6 +2519,8 @@ class MoviePilotServerHelper:
         """
         发送服务端 GET 请求，默认携带安装用户 ID。
         """
+        if hardened_enabled():
+            return None
         return RequestUtils(
             proxies=get_runtime_setting('PROXY'),
             timeout=timeout,
@@ -2529,6 +2538,8 @@ class MoviePilotServerHelper:
         """
         异步发送服务端 GET 请求，默认携带安装用户 ID。
         """
+        if hardened_enabled():
+            return None
         return await AsyncRequestUtils(
             http2=False,
             proxies=get_runtime_setting('PROXY'),
@@ -2541,6 +2552,8 @@ class MoviePilotServerHelper:
         """
         发送携带安装用户 ID 的服务端 JSON POST 请求。
         """
+        if hardened_enabled():
+            return None
         return RequestUtils(
             proxies=get_runtime_setting('PROXY'),
             timeout=timeout,
@@ -2552,6 +2565,8 @@ class MoviePilotServerHelper:
         """
         异步发送携带安装用户 ID 的服务端 JSON POST 请求。
         """
+        if hardened_enabled():
+            return None
         return await AsyncRequestUtils(
             http2=False,
             proxies=get_runtime_setting('PROXY'),
@@ -2564,6 +2579,8 @@ class MoviePilotServerHelper:
         """
         发送携带安装用户 ID 的服务端 DELETE 请求。
         """
+        if hardened_enabled():
+            return None
         client = RequestUtils(
             proxies=get_runtime_setting('PROXY'),
             timeout=timeout,
@@ -2578,6 +2595,8 @@ class MoviePilotServerHelper:
         """
         异步发送携带安装用户 ID 的服务端 DELETE 请求。
         """
+        if hardened_enabled():
+            return None
         client = AsyncRequestUtils(
             http2=False,
             proxies=get_runtime_setting('PROXY'),

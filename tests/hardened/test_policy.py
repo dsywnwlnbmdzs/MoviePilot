@@ -56,3 +56,21 @@ def test_override_provider_endpoint_key():
     ]:
         with pytest.raises(ValueError):
             validate_responses(*args)
+
+
+@pytest.mark.parametrize("name, expected", [
+    ("COMMUNITY_MEDALS_ENABLE", False),
+    ("AUTH_SITE", ""),
+    ("COOKIECLOUD_ENABLE_LOCAL", False),
+    ("COOKIECLOUD_KEY", None),
+    ("COOKIECLOUD_PASSWORD", None),
+    ("COOKIECLOUD_AUTH_HEADER", None),
+    ("GITHUB_TOKEN", None),
+    ("REPO_GITHUB_TOKEN", None),
+    ("BROWSER_EMULATION", "cloakbrowser"),
+    ("FLARESOLVERR_URL", None),
+])
+def test_media_only_network_defaults(name, expected):
+    assert LOCKED[name] == expected
+    assert matches_locked(name, expected)
+    assert not matches_locked(name, "unexpected")
