@@ -69,17 +69,22 @@ check_candidate_image() {
     echo 'MP_PROJECTION_OVERLAY=VERIFIED'
     # Run every check as the existing non-root, network-disabled candidate.
     # The exact old test may be fixed in memory, without altering the image.
+    # Use the isolated HOME tmpfs for temporary SQLite fixtures instead of
+    # consuming Docker overlay space. Do not write bytecode into the image.
     docker run --rm -i --network none --user 1000:1000 \
-        --tmpfs /moviepilot:rw,nosuid,nodev,uid=1000,gid=1000,mode=0700 \
-        -e HOME=/moviepilot \
+        --tmpfs /moviepilot:rw,nosuid,nodev,uid=1000,gid=1000,mode=0700,size=64m \
+        -e HOME=/moviepilot -e TMPDIR=/moviepilot -e PYTHONDONTWRITEBYTECODE=1 \
         --entrypoint /opt/venv/bin/python "$candidate" - <<'PY'
 import hashlib
 import os
 import runpy
+import tempfile
 from pathlib import Path
 
 assert os.geteuid() == 1000
 assert os.access(Path.home(), os.W_OK | os.X_OK)
+assert tempfile.gettempdir() == "/moviepilot", "Offline smoke tmpfs unavailable"
+print("OFFLINE_SMOKE_TMPFS=OK", flush=True)
 import httpx, uvicorn, starlette, websocket, websockets, requests, p115client
 from app.runtime.hardened import enabled
 assert enabled()
