@@ -82,11 +82,17 @@ python3 "$work/mp/docker/hardened/prepare_bundle.py" \
     --frontend-dist "$frontend_dist" \
     --output "$work/overlay/bundle"
 cp "$work/mp/docker/hardened/Dockerfile" "$work/overlay/Dockerfile"
+# Copy the exact committed projection module, never an untracked local edit.
+git -C "$root" show "$head:app/runtime/extensions/plugin/projection.py" > "$work/overlay/projection.py"
+projection_sha="$(sha256sum "$work/overlay/projection.py")"
+projection_sha="${projection_sha%% *}"
+[[ "$projection_sha" =~ ^[0-9a-f]{64}$ ]]
 cp "$work/mp/docker/hardened/verify_build_inputs.py" "$work/mp/docker/hardened/prepare_browser.py" "$work/overlay/"
 source "$work/mp/docker/hardened/build_base.sh"
 build_local_base
 docker build "${build_proxy_args[@]}" --build-arg BASE_IMAGE=moviepilot-local:base \
     --build-arg CLOUDSUBSCRIBE_COMMIT="$plugin_commit" \
+    --build-arg MP_PROJECTION_SHA256="$projection_sha" \
     --label "org.opencontainers.image.revision=$head" \
     --label "org.moviepilot.cloudsubscribe.revision=$plugin_commit" \
     -t "$candidate" "$work/overlay"
