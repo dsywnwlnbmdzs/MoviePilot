@@ -14,7 +14,7 @@ from pathlib import Path
 
 from deployment_check import detect_lan, PRIVATE_V4
 
-PORTS = {"moviepilot": (3000, 9527), "emby": (8096,)}
+PORTS = {"moviepilot": (3000, 8097), "emby": (8096,)}
 
 
 class BindError(ValueError):
@@ -98,10 +98,9 @@ def existing_binding(compose):
                                       "{{json .HostConfig.PortBindings}}", container_id))
         try:
             for port in ports:
-                # During the one-time migration, the installed MP container may
-                # still publish 8097 instead of the native 9527 listener.
-                if name == "moviepilot" and port == 9527 and "9527/tcp" not in bindings:
-                    port = 8097
+                # Also accept the short-lived native-only candidate layout.
+                if name == "moviepilot" and port == 8097 and "8097/tcp" not in bindings:
+                    port = 9527
                 entries = bindings[f"{port}/tcp"]
                 if len(entries) != 1 or entries[0].get("HostPort") != str(port):
                     raise BindError("Unexpected existing media port binding.")
