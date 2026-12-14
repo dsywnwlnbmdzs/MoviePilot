@@ -9,7 +9,7 @@ build_local_base() {
     base_revision="${base_revision%%:*}"
     if [ "$existing" = "$base_key" ] || {
         [[ "$base_revision" =~ ^[0-9a-f]{40}$ && "$existing" = "v1:${base_revision}:${resources_commit}:${frontend_version}:${frontend_sha}:standard:local-media" ]] &&
-        runtime_compatible "$base_revision" "$head"
+        base_compatible "$base_revision" "$head"
     }; then
         echo 'BASE_IMAGE_CACHE=HIT'
     else
