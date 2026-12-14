@@ -14,17 +14,14 @@ services:
       no_proxy: "localhost,127.0.0.1,::1,emby,moviepilot,${LAN_BIND:-127.0.0.1},${NO_PROXY:-},${no_proxy:-}"
       MP_HARDENED: "1"
       CS_SCOPED_STRM: "1"
-      CS_EMBY_GATEWAY: "1"
-      CS_EMBY_ORIGIN: http://emby:8096
-      CS_EMBY_STRM_ORIGIN: http://moviepilot:9527
-      CS_EMBY_STRM_ROOT: /strm
+      CS_EMBY_GATEWAY: "0"
+      CS_STRM_DEFAULT_ORIGIN: "${CS_STRM_DEFAULT_ORIGIN:-http://${LAN_BIND:-127.0.0.1}:9527}"
       CS_STRM_SCAN_ON_START: "1"
       CS_STRM_SCAN_CRON: "0 */6 * * *"
       CS_DOWNLOAD_HOSTS: "${CS_DOWNLOAD_HOSTS:-}"
-      CS_EMBY_DOWNLOAD_HOSTS: "${CS_DOWNLOAD_HOSTS:-}"
     ports:
       - "${LAN_BIND:-127.0.0.1}:3000:3000"
-      - "${LAN_BIND:-127.0.0.1}:8097:8097"
+      - "${LAN_BIND:-127.0.0.1}:9527:9527"
     volumes:
       - "${STATE_DIR:-/opt/mp-media}/moviepilot:/config"
       - "${STRM_DIR:-/opt/mp-media/strm}:/strm"
