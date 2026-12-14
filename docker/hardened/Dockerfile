@@ -4,6 +4,9 @@ ARG BASE_IMAGE
 FROM ${BASE_IMAGE}
 USER root
 ARG CLOUDSUBSCRIBE_COMMIT
+ARG MP_PROJECTION_SHA256
+COPY projection.py /tmp/mp-projection.py
+RUN /opt/venv/bin/python -c 'import hashlib,os,sys; from pathlib import Path; p=Path("/tmp/mp-projection.py"); raw=p.read_bytes(); assert hashlib.sha256(raw).hexdigest()==sys.argv[1]; dst=Path("/app/app/runtime/extensions/plugin/projection.py"); assert dst.is_file() and not dst.is_symlink(); compile(raw,str(dst),"exec"); dst.write_bytes(raw); os.chmod(dst,0o644); p.unlink()' "${MP_PROJECTION_SHA256}"
 COPY bundle/ /opt/moviepilot-plugins/
 COPY verify_build_inputs.py /tmp/verify_build_inputs.py
 RUN umask 022 \
