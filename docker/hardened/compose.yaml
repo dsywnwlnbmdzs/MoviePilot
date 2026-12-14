@@ -16,6 +16,7 @@ services:
       CS_SCOPED_STRM: "1"
       # The upstream-derived Emby 302 proxy replaces the former custom gateway.
       CS_EMBY_GATEWAY: "1"
+      CS_EMBY_EXTERNAL_PLAYERS: "${CS_EMBY_EXTERNAL_PLAYERS:-1}"
       CS_EMBY_ORIGIN: http://emby:8096
       CS_EMBY_STRM_ROOT: /strm
       CS_STRM_DEFAULT_ORIGIN: "${CS_STRM_DEFAULT_ORIGIN:-http://moviepilot:9527}"

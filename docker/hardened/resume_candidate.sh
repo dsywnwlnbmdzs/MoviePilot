@@ -67,5 +67,5 @@ check_candidate_image() {
         --tmpfs /moviepilot:rw,nosuid,nodev,uid=1000,gid=1000,mode=0700 \
         -e HOME=/moviepilot \
         --entrypoint /opt/venv/bin/python "$candidate" -c \
-        'import os; from pathlib import Path; assert os.geteuid() == 1000; assert os.access(Path.home(), os.W_OK | os.X_OK); import httpx, uvicorn, starlette, websocket, websockets, requests, p115client; from app.runtime.hardened import enabled; assert enabled(); assert os.access(os.environ["CLOAKBROWSER_BINARY_PATH"], os.X_OK); root=Path("/opt/moviepilot-plugins/plugins.v2/cloudsubscribe"); assert (root/"dist/assets/remoteEntry.js").is_file(); [compile(p.read_bytes(), str(p), "exec") for p in root.rglob("*.py")]'
+        'import os; from pathlib import Path; assert os.geteuid() == 1000; assert os.access(Path.home(), os.W_OK | os.X_OK); import httpx, uvicorn, starlette, websocket, websockets, requests, p115client; from app.runtime.hardened import enabled; assert enabled(); assert os.access(os.environ["CLOAKBROWSER_BINARY_PATH"], os.X_OK); root=Path("/opt/moviepilot-plugins/plugins.v2/cloudsubscribe"); assert (root/"dist/assets/remoteEntry.js").is_file(); [compile(p.read_bytes(), str(p), "exec") for p in root.rglob("*.py")]; import runpy; runpy.run_path(str(root/"vendor/embyreverseproxy/selftest.py"), run_name="__main__")'
 }
