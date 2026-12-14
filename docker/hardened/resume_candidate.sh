@@ -2,6 +2,7 @@
 # Only these host-side files may change without changing image runtime inputs.
 runtime_compatible() {
     local older="$1" newer="$2"
+    shift 2
     [[ "$older" =~ ^[0-9a-f]{40}$ && "$newer" =~ ^[0-9a-f]{40}$ ]] &&
         git -C "$root" merge-base --is-ancestor "$older" "$newer" &&
         git -C "$root" diff --quiet "$older" "$newer" -- . \
@@ -12,7 +13,15 @@ runtime_compatible() {
             ':(exclude)docker/hardened/lan_binding.py' \
             ':(exclude)docker/hardened/compose.yaml' \
             ':(exclude)docker/hardened/README.md' \
-            ':(exclude)docker/hardened/tests/**'
+            ':(exclude)docker/hardened/tests/**' "$@"
+}
+
+# These files are applied by the reviewed overlay, not inherited unchanged
+# from the base image. Candidate-to-candidate checks remain strict.
+base_compatible() {
+    runtime_compatible "$1" "$2" \
+        ':(exclude)app/runtime/extensions/plugin/projection.py' \
+        ':(exclude)docker/hardened/Dockerfile'
 }
 
 # Reuse an already-built image only when its runtime inputs have not changed.
@@ -33,7 +42,7 @@ select_existing_candidate() {
         echo 'Candidate source or dependency pins do not match; rebuild required.' >&2
         return 1
     fi
-    if ! runtime_compatible "$base_revision" "$revision" || ! runtime_compatible "$revision" "$head"; then
+    if ! base_compatible "$base_revision" "$revision" || ! runtime_compatible "$revision" "$head"; then
         echo 'Candidate runtime inputs changed or source revision is unavailable; rebuild required.' >&2
         return 1
     fi
@@ -42,6 +51,15 @@ select_existing_candidate() {
 }
 
 check_candidate_image() {
+    # Verify the effective source file even when resuming an older candidate.
+    local expected_projection
+    expected_projection="$(git -C "$root" show "$head:app/runtime/extensions/plugin/projection.py" | sha256sum)"
+    expected_projection="${expected_projection%% *}"
+    [[ "$expected_projection" =~ ^[0-9a-f]{64}$ ]] || return 1
+    docker run --rm --network none --user 1000:1000 \
+        --entrypoint /opt/venv/bin/python "$candidate" -c \
+        'import hashlib,sys; from pathlib import Path; p=Path("/app/app/runtime/extensions/plugin/projection.py"); raw=p.read_bytes(); assert hashlib.sha256(raw).hexdigest()==sys.argv[1]; compile(raw,str(p),"exec")' "$expected_projection" || return 1
+    echo 'MP_PROJECTION_OVERLAY=VERIFIED'
     # The real entrypoint prepares HOME for the runtime UID. This smoke test
     # bypasses it, so provide an isolated, writable equivalent without chowning
     # image files or granting root to the test process.
@@ -49,5 +67,5 @@ check_candidate_image() {
         --tmpfs /moviepilot:rw,nosuid,nodev,uid=1000,gid=1000,mode=0700 \
         -e HOME=/moviepilot \
         --entrypoint /opt/venv/bin/python "$candidate" -c \
-        'import os; from pathlib import Path; assert os.geteuid() == 1000; assert os.access(Path.home(), os.W_OK | os.X_OK); import httpx, uvicorn, starlette, websocket, requests, p115client; from app.runtime.hardened import enabled; assert enabled(); assert os.access(os.environ["CLOAKBROWSER_BINARY_PATH"], os.X_OK); root=Path("/opt/moviepilot-plugins/plugins.v2/cloudsubscribe"); assert (root/"dist/assets/remoteEntry.js").is_file(); [compile(p.read_bytes(), str(p), "exec") for p in root.rglob("*.py")]'
+        'import os; from pathlib import Path; assert os.geteuid() == 1000; assert os.access(Path.home(), os.W_OK | os.X_OK); import httpx, uvicorn, starlette, websocket, websockets, requests, p115client; from app.runtime.hardened import enabled; assert enabled(); assert os.access(os.environ["CLOAKBROWSER_BINARY_PATH"], os.X_OK); root=Path("/opt/moviepilot-plugins/plugins.v2/cloudsubscribe"); assert (root/"dist/assets/remoteEntry.js").is_file(); [compile(p.read_bytes(), str(p), "exec") for p in root.rglob("*.py")]'
 }
