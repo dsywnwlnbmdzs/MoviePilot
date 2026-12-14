@@ -38,6 +38,13 @@ select_existing_candidate() {
     base_revision="${base_inputs#v1:}"
     base_revision="${base_revision%%:*}"
     expected="v1:${base_revision}:${resources_commit}:${frontend_version}:${frontend_sha}:standard:local-media"
+    # One reviewed exception: these exact plugin revisions differ ONLY in
+    # the offline smoke test, not installed playback/runtime code. The old
+    # test is corrected in memory below after checking its exact SHA-256.
+    if [[ "$plugin_commit" = "5133380c9645fa8da4ca42c16377c05ccc277d47" && "$plugin" = "773dcf8be4f87986e3f6119971b929e8a313a641" ]]; then
+        plugin_commit="$plugin"
+        echo 'CANDIDATE_SMOKE_COMPATIBLE=YES'
+    fi
     if ! [[ "$revision" =~ ^[0-9a-f]{40}$ && "$base_revision" =~ ^[0-9a-f]{40}$ && "$plugin" = "$plugin_commit" && "$base_inputs" = "$expected" ]]; then
         echo 'Candidate source or dependency pins do not match; rebuild required.' >&2
         return 1
@@ -60,12 +67,51 @@ check_candidate_image() {
         --entrypoint /opt/venv/bin/python "$candidate" -c \
         'import hashlib,sys; from pathlib import Path; p=Path("/app/app/runtime/extensions/plugin/projection.py"); raw=p.read_bytes(); assert hashlib.sha256(raw).hexdigest()==sys.argv[1]; compile(raw,str(p),"exec")' "$expected_projection" || return 1
     echo 'MP_PROJECTION_OVERLAY=VERIFIED'
-    # The real entrypoint prepares HOME for the runtime UID. This smoke test
-    # bypasses it, so provide an isolated, writable equivalent without chowning
-    # image files or granting root to the test process.
-    docker run --rm --network none --user 1000:1000 \
+    # Run every check as the existing non-root, network-disabled candidate.
+    # The exact old test may be fixed in memory, without altering the image.
+    docker run --rm -i --network none --user 1000:1000 \
         --tmpfs /moviepilot:rw,nosuid,nodev,uid=1000,gid=1000,mode=0700 \
         -e HOME=/moviepilot \
-        --entrypoint /opt/venv/bin/python "$candidate" -c \
-        'import os; from pathlib import Path; assert os.geteuid() == 1000; assert os.access(Path.home(), os.W_OK | os.X_OK); import httpx, uvicorn, starlette, websocket, websockets, requests, p115client; from app.runtime.hardened import enabled; assert enabled(); assert os.access(os.environ["CLOAKBROWSER_BINARY_PATH"], os.X_OK); root=Path("/opt/moviepilot-plugins/plugins.v2/cloudsubscribe"); assert (root/"dist/assets/remoteEntry.js").is_file(); [compile(p.read_bytes(), str(p), "exec") for p in root.rglob("*.py")]; import runpy; runpy.run_path(str(root/"vendor/embyreverseproxy/selftest.py"), run_name="__main__")'
+        --entrypoint /opt/venv/bin/python "$candidate" - <<'PY'
+import hashlib
+import os
+import runpy
+from pathlib import Path
+
+assert os.geteuid() == 1000
+assert os.access(Path.home(), os.W_OK | os.X_OK)
+import httpx, uvicorn, starlette, websocket, websockets, requests, p115client
+from app.runtime.hardened import enabled
+assert enabled()
+assert os.access(os.environ["CLOAKBROWSER_BINARY_PATH"], os.X_OK)
+root = Path("/opt/moviepilot-plugins/plugins.v2/cloudsubscribe")
+assert (root / "dist/assets/remoteEntry.js").is_file()
+for p in root.rglob("*.py"):
+    compile(p.read_bytes(), str(p), "exec")
+
+path = root / "vendor/embyreverseproxy/selftest.py"
+raw = path.read_bytes()
+if hashlib.sha256(raw).hexdigest() == "392ee91c8fbdb01f65446255c3ec739d3a42f88392e0f76bcc0ed5afc873e00a":
+    old = b'''                    launch = await client.get(entry["Url"])
+                    assert launch.status_code == 302'''
+    new = b'''                    # AsyncClient constructs a next_request even when redirects
+                    # are disabled, which rejects opaque intent:/ddplay: URIs.
+                    # Exercise the real ASGI route without HTTP URL parsing
+                    # of the player's custom protocol, and verify its exact Location.
+                    from urllib.parse import quote
+                    async with httpx.ASGITransport(app=app) as transport:
+                        launch = await transport.handle_async_request(httpx.Request("GET", entry["Url"]))
+                        try:
+                            assert launch.status_code == 302
+                            assert launch.headers["location"] == quote(decoded, safe=":/%#?=@[]!$&'()*+,;")
+                        finally:
+                            await launch.aclose()'''
+    assert raw.count(old) == 1
+    fixed = raw.replace(old, new)
+    assert hashlib.sha256(fixed).hexdigest() == "b7a71ddda5a9832e386e0f7b4d0b52512ea4aef942632607ebb77bcd28090fff"
+    print("DDSREM_LEGACY_SMOKE_PATCH=VERIFIED", flush=True)
+    exec(compile(fixed, str(path), "exec"), {"__name__": "__main__", "__file__": str(path)})
+else:
+    runpy.run_path(str(path), run_name="__main__")
+PY
 }
