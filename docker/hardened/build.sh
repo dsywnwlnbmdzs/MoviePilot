@@ -25,13 +25,14 @@ fi
 export DOCKER_BUILDKIT=1 GIT_TERMINAL_PROMPT=0
 root="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 head="$(git -C "$root" rev-parse HEAD)"
-plugin_commit="${MP_PLUGIN_COMMIT:-ca4529ffa4a6c73dbf4ed0f9573e56aa6379c77e}"
+plugin_commit="${MP_PLUGIN_COMMIT:-af1b60a53633c05ef460bc0cc94ac30910092c84}"
+plugin_version="${MP_PLUGIN_VERSION:-1.7.20}"
 resources_commit="${MP_RESOURCES_COMMIT:-f70966208477f0850a901c775747df3327ace7b8}"
 frontend_sha="${MP_FRONTEND_SHA256:-88bd86659cde3a97e2f0764e67abcfbdff1f0cbee2dc36432e7f7af0d2496181}"
 frontend_version="${MP_FRONTEND_VERSION:-v3.3.3}"
 compose_file="${MP_DEPLOY_COMPOSE:-$root/docker/hardened/compose.yaml}"
 candidate="moviepilot-local:media-candidate"
-if ! [[ "$plugin_commit" =~ ^[0-9a-f]{40}$ && "$resources_commit" =~ ^[0-9a-f]{40}$ && "$frontend_sha" =~ ^[0-9a-f]{64}$ && "$frontend_version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-\.][A-Za-z0-9.\-]+)?$ ]]; then
+if ! [[ "$plugin_commit" =~ ^[0-9a-f]{40}$ && "$plugin_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$resources_commit" =~ ^[0-9a-f]{40}$ && "$frontend_sha" =~ ^[0-9a-f]{64}$ && "$frontend_version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-\.][A-Za-z0-9.\-]+)?$ ]]; then
     echo 'Invalid build source pins.' >&2
     exit 1
 fi
@@ -71,6 +72,10 @@ if [ -f "$work/plugin/tests/test_hardened_smart_strm.py" ]; then
     PYTHONDONTWRITEBYTECODE=1 python3 "$work/plugin/tests/test_hardened_native_strm_origin.py"
     echo "STRM_NAMING_REGRESSION=OK"
 fi
+if [ "$plugin_version" = "1.7.20" ]; then
+    PYTHONDONTWRITEBYTECODE=1 python3 "$work/plugin/tests/test_cloud_routing.py"
+    PYTHONDONTWRITEBYTECODE=1 python3 "$work/plugin/tests/test_unified_cloudsubscribe.py"
+fi
 # Mount the repository root: Vite writes ../../plugins.v2/cloudsubscribe/dist/assets.
 # The frontend output must survive the temporary build container.
 docker run --rm --user "$(id -u):$(id -g)" \
@@ -106,6 +111,7 @@ docker image inspect "$candidate" --format '{{.Id}}' >/dev/null
 fi
 # Check the actual image offline before starting any persistent service.
 check_candidate_image
+python3 "$root/docker/hardened/deployment_check.py" verify-candidate "$candidate" "$plugin_commit" "$plugin_version"
 echo "LOCAL_MEDIA_IMAGE_BUILD=OK"
 if $start; then
     # Separate fresh defaults: never migrate, remove or chmod old installations.
@@ -140,5 +146,6 @@ if $start; then
     fi
     docker compose -f "$compose_file" up -d
     python3 "$root/docker/hardened/deployment_check.py" wait "$compose_file"
+    python3 "$root/docker/hardened/deployment_check.py" verify-running "$compose_file" "$plugin_commit" "$plugin_version"
     echo "LOCAL_MEDIA_SERVICES_STARTED=YES"
 fi

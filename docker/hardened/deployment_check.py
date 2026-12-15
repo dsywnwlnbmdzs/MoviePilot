@@ -87,7 +87,111 @@ def wait_ready(check, *, timeout=240, clock=time.monotonic, sleep=time.sleep):
         sleep(min(3, max(0, deadline - clock())))
 
 
+
+# Read only sealed source and frontend assets; never inspect plugin settings,
+# database records, process credentials, or any environment value except the
+# boolean feature gate. No import of the live plugin is necessary.
+PLUGIN_PAYLOAD_PROBE = r'''
+import ast
+import hashlib
+import json
+import os
+import re
+import sys
+from pathlib import Path, PurePosixPath
+
+mode, expected_commit, expected_version, root_path, projected_path = sys.argv[1:]
+root = Path(root_path)
+projected = Path(projected_path)
+prefix = "plugins.v2/cloudsubscribe/"
+def require(value):
+    if not value:
+        raise ValueError("Plugin payload verification failed")
+
+def digest(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+try:
+    require(mode in {"candidate", "running"})
+    require(re.fullmatch(r"[0-9a-f]{40}", expected_commit))
+    require(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", expected_version))
+    manifest = json.loads((root / "bundle-manifest.json").read_text(encoding="utf-8"))
+    require(manifest["plugin_commit"] == expected_commit)
+    checks = manifest["sha256"]
+    init = prefix + "__init__.py"
+    remote = prefix + "dist/assets/remoteEntry.js"
+    require(all(p in checks for p in (init, remote, "package.v2.json")))
+    markers = {b"strm_smart_naming_supported", b"strm_smart_naming_enabled",
+               b"strm/naming/start", b"scoped_strm_scan_enabled", b"strm/status"}
+    for relative, sha in checks.items():
+        path = PurePosixPath(relative)
+        require(not path.is_absolute() and ".." not in path.parts)
+        require(re.fullmatch(r"[0-9a-f]{64}", sha))
+        raw = root.joinpath(*path.parts).read_bytes()
+        require(digest(raw) == sha)
+        if relative.startswith(prefix):
+            tail = relative[len(prefix):]
+            if mode == "running" and (tail.endswith(".py") or tail.startswith("dist/")):
+                require(digest(projected.joinpath(*PurePosixPath(tail).parts).read_bytes()) == sha)
+            if tail.startswith("dist/") and tail.endswith(".js"):
+                markers = {marker for marker in markers if marker not in raw}
+    package = json.loads((root / "package.v2.json").read_text(encoding="utf-8"))
+    require(package["CloudSubscribe"]["version"] == expected_version)
+    source = (projected / "__init__.py" if mode == "running" else root / init)
+    module = ast.parse(source.read_bytes())
+    cls = next(node for node in module.body if isinstance(node, ast.ClassDef) and node.name == "CloudSubscribe")
+    values = [ast.literal_eval(node.value) for node in cls.body
+              if isinstance(node, ast.Assign) and any(
+                  isinstance(target, ast.Name) and target.id == "plugin_version" for target in node.targets)]
+    require(values == [expected_version])
+    if expected_version == "1.7.20":
+        require(not markers)
+        if mode == "running":
+            require(os.getenv("CS_SCOPED_STRM") == "1")
+    print("VERIFIED")
+except Exception:
+    sys.exit(1)
+'''
+
+
+def verify_plugin(mode, target, expected_commit, expected_version):
+    if mode == "candidate":
+        label = output("docker", "image", "inspect", "--format",
+                       '{{index .Config.Labels "org.moviepilot.cloudsubscribe.revision"}}', target)
+        command = ["docker", "run", "--rm", "--network", "none", "--read-only",
+                   "--user", "1000:1000", "--entrypoint", "/opt/venv/bin/python", target]
+    else:
+        compose = ("docker", "compose", "-f", target)
+        cid = output(*compose, "ps", "-q", "moviepilot")
+        if not cid or "\n" in cid:
+            print("CLOUDSUBSCRIBE_RUNTIME_VERIFY=FAILED")
+            return False
+        label = output("docker", "inspect", "--format",
+                       '{{index .Config.Labels "org.moviepilot.cloudsubscribe.revision"}}', cid)
+        command = [*compose, "exec", "-T", "moviepilot", "/opt/venv/bin/python"]
+    if label != expected_commit:
+        print("CLOUDSUBSCRIBE_" + mode.upper() + "_VERIFY=COMMIT_MISMATCH")
+        return False
+    try:
+        result = subprocess.run(
+            [*command, "-B", "-c", PLUGIN_PAYLOAD_PROBE, mode, expected_commit, expected_version,
+             "/opt/moviepilot-plugins", "/app/app/plugins/cloudsubscribe"],
+            capture_output=True, text=True, timeout=90, check=False)
+        verified = result.returncode == 0 and result.stdout.strip() == "VERIFIED"
+    except (OSError, subprocess.SubprocessError):
+        verified = False
+    if not verified:
+        print("CLOUDSUBSCRIBE_" + mode.upper() + "_VERIFY=FAILED")
+        return False
+    print("CLOUDSUBSCRIBE_" + mode.upper() + "_VERIFY=OK")
+    print("CLOUDSUBSCRIBE_" + mode.upper() + "_VERSION=" + expected_version)
+    print("CLOUDSUBSCRIBE_" + mode.upper() + "_COMMIT=" + expected_commit)
+    return True
+
+
 def main():
+    if len(sys.argv) == 5 and sys.argv[1] in {"verify-candidate", "verify-running"}:
+        return 0 if verify_plugin(sys.argv[1].removeprefix("verify-"), *sys.argv[2:]) else 1
     if sys.argv[1:] == ["lan"]:
         print(detect_lan())
         return 0
