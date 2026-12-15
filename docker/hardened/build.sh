@@ -25,7 +25,7 @@ fi
 export DOCKER_BUILDKIT=1 GIT_TERMINAL_PROMPT=0
 root="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 head="$(git -C "$root" rev-parse HEAD)"
-plugin_commit="${MP_PLUGIN_COMMIT:-44c276a39d548c0ab62e7c695e819b33f6404013}"
+plugin_commit="${MP_PLUGIN_COMMIT:-ca4529ffa4a6c73dbf4ed0f9573e56aa6379c77e}"
 resources_commit="${MP_RESOURCES_COMMIT:-f70966208477f0850a901c775747df3327ace7b8}"
 frontend_sha="${MP_FRONTEND_SHA256:-88bd86659cde3a97e2f0764e67abcfbdff1f0cbee2dc36432e7f7af0d2496181}"
 frontend_version="${MP_FRONTEND_VERSION:-v3.3.3}"
@@ -65,6 +65,12 @@ else
 fi
 git -C "$work/plugin" checkout --quiet --detach FETCH_HEAD
 test "$(git -C "$work/plugin" rev-parse HEAD)" = "$plugin_commit"
+# Run local-only naming and signed-origin migration regressions before any frontend/image build.
+if [ -f "$work/plugin/tests/test_hardened_smart_strm.py" ]; then
+    PYTHONDONTWRITEBYTECODE=1 python3 "$work/plugin/tests/test_hardened_smart_strm.py"
+    PYTHONDONTWRITEBYTECODE=1 python3 "$work/plugin/tests/test_hardened_native_strm_origin.py"
+    echo "STRM_NAMING_REGRESSION=OK"
+fi
 # Mount the repository root: Vite writes ../../plugins.v2/cloudsubscribe/dist/assets.
 # The frontend output must survive the temporary build container.
 docker run --rm --user "$(id -u):$(id -g)" \
