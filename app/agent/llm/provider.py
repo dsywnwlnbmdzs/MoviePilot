@@ -211,6 +211,11 @@ class LLMProviderManager(
         """
         normalized = action.value if isinstance(action, LlmProviderAction) else str(action)
         try:
+            from app.runtime.hardened import ALLOWED_LLM_PROVIDERS, enabled as hardened_enabled
+            if (hardened_enabled() and provider and provider not in ALLOWED_LLM_PROVIDERS
+                    and normalized in {LlmProviderAction.START_AUTH.value, LlmProviderAction.LIST_MODELS.value,
+                                       LlmProviderAction.TEST.value}):
+                raise LLMProviderError("Only OpenAI Responses and ChatGPT OAuth are enabled.")
             if normalized == LlmProviderAction.LIST_PROVIDERS.value:
                 return {"success": True, "message": "", "data": await self.list_providers_async()}
             if normalized == LlmProviderAction.LIST_MODELS.value:

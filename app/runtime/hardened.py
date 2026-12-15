@@ -32,11 +32,9 @@ LOCKED = MappingProxyType({
     "BROWSER_EMULATION": "cloakbrowser",
     "FLARESOLVERR_URL": None,
     "AI_AGENT_KNOWLEDGE_ENABLE": False,
-    "LLM_PROVIDER": "openai",
     "LLM_API_PROTOCOL": "responses",
     "LLM_WEB_SEARCH_MODE": "disabled",
     "LLM_VERBOSE": False,
-    "LLM_USE_PROXY": False,
 })
 
 
@@ -82,3 +80,18 @@ def validate_responses(provider, model, key, endpoint, configured_endpoint) -> N
         valid = False
     if not valid:
         raise ValueError("Use a saved HTTPS API base URL without credentials or operation suffix.")
+
+
+ALLOWED_LLM_PROVIDERS = frozenset({"openai", "chatgpt"})
+CHATGPT_OAUTH_ENDPOINT = "https://chatgpt.com/backend-api/codex"
+
+
+def validate_chatgpt_runtime(model, runtime) -> None:
+    """Accept only the existing provider's authenticated, fixed OAuth transport."""
+    if not isinstance(model, str) or not model.strip():
+        raise ValueError("Select a ChatGPT model first.")
+    if (runtime.get("runtime") != "chatgpt" or runtime.get("auth_mode") != "oauth"
+            or runtime.get("use_responses_api") is not True
+            or runtime.get("base_url") != CHATGPT_OAUTH_ENDPOINT
+            or not isinstance(runtime.get("api_key"), str) or not runtime["api_key"].strip()):
+        raise ValueError("Complete ChatGPT device authorization first; no API-key or endpoint fallback.")
