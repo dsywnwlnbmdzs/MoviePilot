@@ -28,6 +28,7 @@ def build(tmp_path):
         'docker/hardened/prepare_bundle.py': (HERE/'prepare_bundle.py').read_text(),
         'docker/hardened/Dockerfile': 'FROM scratch\n',
         'docker/hardened/verify_build_inputs.py': 'pass\n',
+        'docker/hardened/patch_python_warnings.py': (HERE/'patch_python_warnings.py').read_text(),
         'docker/hardened/prepare_browser.py': 'import pathlib,sys,os\nassert sys.argv[1]=="prefetch"\nif os.getenv("FAIL_BROWSER_PREFETCH"): sys.exit(1)\np=pathlib.Path(sys.argv[2]);p.mkdir();(p/"SHA256SUMS").write_text("fixture")\n',
         'docker/hardened/deployment_check.py': (HERE/'deployment_check.py').read_text(),
         'docker/hardened/lan_binding.py': (HERE/'lan_binding.py').read_text(),

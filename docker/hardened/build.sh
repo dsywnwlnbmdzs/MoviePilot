@@ -25,7 +25,7 @@ fi
 export DOCKER_BUILDKIT=1 GIT_TERMINAL_PROMPT=0
 root="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 head="$(git -C "$root" rev-parse HEAD)"
-plugin_commit="${MP_PLUGIN_COMMIT:-af1b60a53633c05ef460bc0cc94ac30910092c84}"
+plugin_commit="${MP_PLUGIN_COMMIT:-79ef10fc632579a8e8361c99f4ab910fc120b836}"
 plugin_version="${MP_PLUGIN_VERSION:-1.7.20}"
 resources_commit="${MP_RESOURCES_COMMIT:-f70966208477f0850a901c775747df3327ace7b8}"
 frontend_sha="${MP_FRONTEND_SHA256:-88bd86659cde3a97e2f0764e67abcfbdff1f0cbee2dc36432e7f7af0d2496181}"
@@ -98,7 +98,8 @@ git -C "$root" show "$head:app/runtime/extensions/plugin/projection.py" > "$work
 projection_sha="$(sha256sum "$work/overlay/projection.py")"
 projection_sha="${projection_sha%% *}"
 [[ "$projection_sha" =~ ^[0-9a-f]{64}$ ]]
-cp "$work/mp/docker/hardened/verify_build_inputs.py" "$work/mp/docker/hardened/prepare_browser.py" "$work/overlay/"
+cp "$work/mp/docker/hardened/verify_build_inputs.py" "$work/mp/docker/hardened/prepare_browser.py" \
+    "$work/mp/docker/hardened/patch_python_warnings.py" "$work/overlay/"
 source "$work/mp/docker/hardened/build_base.sh"
 build_local_base
 docker build "${build_proxy_args[@]}" --build-arg BASE_IMAGE=moviepilot-local:base \

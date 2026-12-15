@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # Build-only dependency resolution on the reviewed MP base.
-ARG BASE_IMAGE
+ARG BASE_IMAGE=moviepilot-local:base
 FROM ${BASE_IMAGE}
 USER root
 ARG CLOUDSUBSCRIBE_COMMIT
@@ -9,6 +9,7 @@ COPY projection.py /tmp/mp-projection.py
 RUN /opt/venv/bin/python -c 'import hashlib,os,sys; from pathlib import Path; p=Path("/tmp/mp-projection.py"); raw=p.read_bytes(); assert hashlib.sha256(raw).hexdigest()==sys.argv[1]; dst=Path("/app/app/runtime/extensions/plugin/projection.py"); assert dst.is_file() and not dst.is_symlink(); compile(raw,str(dst),"exec"); dst.write_bytes(raw); os.chmod(dst,0o644); p.unlink()' "${MP_PROJECTION_SHA256}"
 COPY bundle/ /opt/moviepilot-plugins/
 COPY verify_build_inputs.py /tmp/verify_build_inputs.py
+COPY patch_python_warnings.py /opt/venv/mp_python_compat.py
 RUN umask 022 \
     && test -f /app/app/runtime/hardened.py \
     && /opt/venv/bin/python /tmp/verify_build_inputs.py bundle /opt/moviepilot-plugins "${CLOUDSUBSCRIBE_COMMIT}" \
@@ -21,6 +22,7 @@ RUN umask 022 \
         /opt/moviepilot-plugins/plugins.v2/cloudsubscribe/requirements.txt \
     && UV_OFFLINE=0 UV_NO_CACHE=1 uv pip install --python /opt/venv/bin/python --only-binary :all: \
         --no-deps --require-hashes -r /opt/moviepilot-plugins/plugin-wheels.lock \
+    && /opt/venv/bin/python /opt/venv/mp_python_compat.py apply \
     && /opt/venv/bin/python /tmp/verify_build_inputs.py dependency-check \
     && /opt/venv/bin/python /tmp/verify_build_inputs.py compare /tmp/base-distributions.json \
     && /opt/venv/bin/python /tmp/verify_build_inputs.py requirements /opt/moviepilot-plugins/plugins.v2/cloudsubscribe/requirements.txt \

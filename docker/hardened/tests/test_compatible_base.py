@@ -107,3 +107,16 @@ def test_candidate_with_incompatible_base_refused(repo, tmp_path, fault):
     r, calls = invoke(repo, tmp_path, resume=True, **{fault: True})
     assert r.returncode != 0
     assert 'CANDIDATE_REUSED' not in r.stdout
+
+def test_overlay_compatibility_reuses_base_but_not_old_candidate(repo, tmp_path):
+    p, built = repo
+    (p / 'docker/hardened/patch_python_warnings.py').write_text('overlay repair\n')
+    git(p, 'add', '.')
+    git(p, 'commit', '-qm', 'overlay dependency repair')
+    r, calls = invoke(repo, tmp_path)
+    assert r.returncode == 0, r.stderr
+    assert 'BASE_IMAGE_CACHE=HIT' in r.stdout
+    assert not any(c.startswith('build ') for c in calls)
+    old = git(p, 'rev-parse', 'HEAD^')
+    check = subprocess.run(['bash', '-c', 'source "$1/resume_candidate.sh"; root="$2"; runtime_compatible "$3" "$4"', 'test', str(HERE), str(p), old, git(p,'rev-parse','HEAD')])
+    assert check.returncode != 0

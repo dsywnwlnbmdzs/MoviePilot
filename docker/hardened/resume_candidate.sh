@@ -21,7 +21,9 @@ runtime_compatible() {
 base_compatible() {
     runtime_compatible "$1" "$2" \
         ':(exclude)app/runtime/extensions/plugin/projection.py' \
-        ':(exclude)docker/hardened/Dockerfile'
+        ':(exclude)docker/hardened/Dockerfile' \
+        ':(exclude)docker/hardened/patch_python_warnings.py' \
+        ':(exclude)docker/hardened/python-compat.md'
 }
 
 # Reuse an already-built image only when its runtime inputs have not changed.
@@ -85,6 +87,8 @@ assert os.geteuid() == 1000
 assert os.access(Path.home(), os.W_OK | os.X_OK)
 assert tempfile.gettempdir() == "/moviepilot", "Offline smoke tmpfs unavailable"
 print("OFFLINE_SMOKE_TMPFS=OK", flush=True)
+compat = runpy.run_path("/opt/venv/mp_python_compat.py")
+compat["verify"]()
 import httpx, uvicorn, starlette, websocket, websockets, requests, p115client
 from app.runtime.hardened import enabled
 assert enabled()
