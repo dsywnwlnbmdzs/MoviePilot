@@ -53,7 +53,35 @@ trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/mp" "$work/plugin" "$work/overlay"
 git -C "$root" archive "$head" | tar -xf - -C "$work/mp"
 # Honor caller-supplied proxy variables only during builds; never add them to Compose.
+# A single explicit build proxy takes precedence over inherited proxy pairs.
+# Never pass its value in a command line, image label, or Compose configuration.
+if [[ -n "${MP_BUILD_PROXY:-}" ]]; then
+    export http_proxy="$MP_BUILD_PROXY" https_proxy="$MP_BUILD_PROXY"
+    unset ALL_PROXY all_proxy MP_BUILD_PROXY
+fi
 source "$work/mp/docker/hardened/build_proxy.sh"
+if [[ -n "${http_proxy:-}${https_proxy:-}${all_proxy:-}" ]]; then
+    python3 - <<'PY'
+import os
+from urllib.parse import urlsplit
+
+for name in ("http_proxy", "https_proxy", "all_proxy"):
+    raw = os.environ.get(name)
+    if not raw:
+        continue
+    try:
+        url = urlsplit(raw)
+        valid = (url.scheme in {"http", "https", "socks", "socks4", "socks4a", "socks5", "socks5h"}
+                 and bool(url.hostname) and url.port != 0
+                 and url.path in ("", "/") and not url.query and not url.fragment
+                 and not any(c.isspace() or ord(c) < 32 or c == "\\" for c in raw))
+    except ValueError:
+        valid = False
+    if not valid:
+        raise SystemExit(f"BUILD_PROXY_INVALID={name} (use http://host:port)")
+print("BUILD_PROXY_FORMAT=OK")
+PY
+fi
 # The reviewed frontend hash is tied to this MP release. Stop on upstream version changes.
 grep -Fxq "FRONTEND_VERSION = '$frontend_version'" "$work/mp/version.py"
 # Fail early on host download errors, and retain verified compressed assets.
@@ -82,7 +110,25 @@ docker run --rm --user "$(id -u):$(id -g)" \
     -e HOME=/tmp -e npm_config_cache=/tmp/npm-cache "${frontend_proxy_env[@]}" \
     -v "$work/plugin:/src" -w /src/frontend/cloudsubscribe \
     node:22.16.0-bookworm-slim sh -euc \
-    'npx --yes pnpm@10.25.0 install --frozen-lockfile && npx --yes pnpm@10.25.0 build'
+    'run_pnpm() {
+        npx --yes pnpm@10.25.0 "$@" || {
+            rc=$?
+            # The temporary container is removed on exit. Classify URL errors
+            # without printing npm logs, registry addresses or credentials.
+            if grep -q ERR_INVALID_URL /tmp/npm-cache/_logs/*.log 2>/dev/null; then
+                if grep -Eq "at getProxy |@npmcli/agent/lib/proxy" /tmp/npm-cache/_logs/*.log 2>/dev/null; then
+                    echo NPM_INVALID_URL_SOURCE=proxy >&2
+                else
+                    echo NPM_INVALID_URL_SOURCE=unknown >&2
+                fi
+            fi
+            exit "$rc"
+        }
+    }
+    echo FRONTEND_STAGE=install
+    run_pnpm install --frozen-lockfile
+    echo FRONTEND_STAGE=build
+    run_pnpm build'
 frontend_dist="$work/plugin/plugins.v2/cloudsubscribe/dist"
 if [ ! -s "$frontend_dist/assets/remoteEntry.js" ]; then
     echo 'CloudSubscribe frontend output missing from the plugin checkout.' >&2
