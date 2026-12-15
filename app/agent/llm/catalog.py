@@ -117,6 +117,8 @@ class _ProviderCatalog:
         Anthropic-compatible 兜底入口，均要求填写 Base URL；ChatGPT 与 Anthropic
         则单独承接官方端点与鉴权能力。
         """
+        from app.runtime.hardened import enabled as hardened_enabled
+
         browser_auth = ProviderAuthMethod(
             id="browser_oauth",
             type="oauth",
@@ -249,7 +251,7 @@ class _ProviderCatalog:
                 models_dev_provider_id="openai",
                 default_base_url="https://api.openai.com/v1",
                 api_key_hint="可直接填写 OpenAI API Key，或使用 ChatGPT Plus/Pro 登录授权。",
-                oauth_methods=(browser_auth, device_auth),
+                oauth_methods=(device_auth,) if hardened_enabled() else (browser_auth, device_auth),
                 model_list_strategy="chatgpt",
                 description="支持 ChatGPT Plus/Pro 鉴权或 OpenAI 官方 API Key。",
                 sort_order=10,
@@ -987,8 +989,10 @@ class _ProviderCatalog:
         """
         返回前端可渲染的 provider 目录。
         """
+        from app.runtime.hardened import ALLOWED_LLM_PROVIDERS, enabled as hardened_enabled
         return [
             self._serialize_provider(spec) for spec in sorted(self._provider_specs(), key=lambda item: item.sort_order)
+            if not hardened_enabled() or spec.id in ALLOWED_LLM_PROVIDERS
         ]
 
     def get_provider(self, provider_id: str) -> ProviderSpec:

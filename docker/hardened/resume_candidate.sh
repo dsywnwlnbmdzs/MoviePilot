@@ -1,4 +1,16 @@
 # shellcheck shell=bash
+ai_overlay_paths=(app/runtime/hardened.py app/agent/llm/helper.py app/agent/llm/catalog.py app/agent/llm/provider.py)
+ai_overlay_hashes() {
+    local revision="$1" path digest
+    local hashes=()
+    for path in "${ai_overlay_paths[@]}"; do
+        digest="$(git -C "$root" show "$revision:$path" | sha256sum)" || return 1
+        digest="${digest%% *}"
+        [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || return 1
+        hashes+=("$digest")
+    done
+    (IFS=:; printf '%s' "${hashes[*]}")
+}
 # Only these host-side files may change without changing image runtime inputs.
 runtime_compatible() {
     local older="$1" newer="$2"
@@ -21,6 +33,10 @@ runtime_compatible() {
 base_compatible() {
     runtime_compatible "$1" "$2" \
         ':(exclude)app/runtime/extensions/plugin/projection.py' \
+        ':(exclude)app/runtime/hardened.py' \
+        ':(exclude)app/agent/llm/helper.py' \
+        ':(exclude)app/agent/llm/catalog.py' \
+        ':(exclude)app/agent/llm/provider.py' \
         ':(exclude)docker/hardened/Dockerfile' \
         ':(exclude)docker/hardened/patch_python_warnings.py' \
         ':(exclude)docker/hardened/python-compat.md'
@@ -69,6 +85,12 @@ check_candidate_image() {
         --entrypoint /opt/venv/bin/python "$candidate" -c \
         'import hashlib,sys; from pathlib import Path; p=Path("/app/app/runtime/extensions/plugin/projection.py"); raw=p.read_bytes(); assert hashlib.sha256(raw).hexdigest()==sys.argv[1]; compile(raw,str(p),"exec")' "$expected_projection" || return 1
     echo 'MP_PROJECTION_OVERLAY=VERIFIED'
+    local expected_ai
+    expected_ai="$(ai_overlay_hashes "$head")" || return 1
+    docker run --rm --network none --user 1000:1000 \
+        --entrypoint /opt/venv/bin/python "$candidate" -c \
+        'import hashlib,sys; from pathlib import Path; paths=["app/runtime/hardened.py","app/agent/llm/helper.py","app/agent/llm/catalog.py","app/agent/llm/provider.py"]; hashes=sys.argv[1].split(":"); assert len(hashes)==len(paths); files=[Path("/app")/p for p in paths]; raws=[p.read_bytes() for p in files]; assert all(p.is_file() and not p.is_symlink() for p in files); assert [hashlib.sha256(raw).hexdigest() for raw in raws]==hashes; [compile(raw,str(p),"exec") for p,raw in zip(files,raws)]' "$expected_ai" || return 1
+    echo 'MP_AI_OVERLAY=VERIFIED'
     # Run every check as the existing non-root, network-disabled candidate.
     # The exact old test may be fixed in memory, without altering the image.
     # Use the isolated HOME tmpfs for temporary SQLite fixtures instead of

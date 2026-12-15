@@ -25,7 +25,7 @@ fi
 export DOCKER_BUILDKIT=1 GIT_TERMINAL_PROMPT=0
 root="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 head="$(git -C "$root" rev-parse HEAD)"
-plugin_commit="${MP_PLUGIN_COMMIT:-30fa79b544878b97f0c1ffc3099dd6d7df3772eb}"
+plugin_commit="${MP_PLUGIN_COMMIT:-5230387aa64d8b83e5ec3df509855a85a45bc42a}"
 plugin_version="${MP_PLUGIN_VERSION:-1.7.20}"
 resources_commit="${MP_RESOURCES_COMMIT:-f70966208477f0850a901c775747df3327ace7b8}"
 frontend_sha="${MP_FRONTEND_SHA256:-88bd86659cde3a97e2f0764e67abcfbdff1f0cbee2dc36432e7f7af0d2496181}"
@@ -52,6 +52,7 @@ work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/mp" "$work/plugin" "$work/overlay"
 git -C "$root" archive "$head" | tar -xf - -C "$work/mp"
+PYTHONDONTWRITEBYTECODE=1 python3 "$work/mp/docker/hardened/tests/test_ai_policy.py"
 # Honor caller-supplied proxy variables only during builds; never add them to Compose.
 # A single explicit build proxy takes precedence over inherited proxy pairs.
 # Never pass its value in a command line, image label, or Compose configuration.
@@ -144,6 +145,12 @@ git -C "$root" show "$head:app/runtime/extensions/plugin/projection.py" > "$work
 projection_sha="$(sha256sum "$work/overlay/projection.py")"
 projection_sha="${projection_sha%% *}"
 [[ "$projection_sha" =~ ^[0-9a-f]{64}$ ]]
+# AI-only Python overlay: no dependency or frontend-base changes.
+for path in "${ai_overlay_paths[@]}"; do
+    mkdir -p "$work/overlay/ai-overlay/$(dirname "$path")"
+    git -C "$root" show "$head:$path" > "$work/overlay/ai-overlay/$path"
+done
+ai_sha="$(ai_overlay_hashes "$head")"
 cp "$work/mp/docker/hardened/verify_build_inputs.py" "$work/mp/docker/hardened/prepare_browser.py" \
     "$work/mp/docker/hardened/patch_python_warnings.py" "$work/overlay/"
 source "$work/mp/docker/hardened/build_base.sh"
@@ -151,6 +158,7 @@ build_local_base
 docker build "${build_proxy_args[@]}" --build-arg BASE_IMAGE=moviepilot-local:base \
     --build-arg CLOUDSUBSCRIBE_COMMIT="$plugin_commit" \
     --build-arg MP_PROJECTION_SHA256="$projection_sha" \
+    --build-arg MP_AI_OVERLAY_SHA256="$ai_sha" \
     --label "org.opencontainers.image.revision=$head" \
     --label "org.moviepilot.cloudsubscribe.revision=$plugin_commit" \
     -t "$candidate" "$work/overlay"
