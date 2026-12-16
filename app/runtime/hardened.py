@@ -63,8 +63,8 @@ def validate_responses(
     provider: str,
     model: str,
     key: str,
-    endpoint: str,
-    configured_endpoint: str,
+    endpoint: object,
+    configured_endpoint: object,
 ) -> None:
     """Require the owner's saved HTTPS endpoint; never silently fall back."""
     if provider != "openai" or not isinstance(model, str) or not model.strip():
