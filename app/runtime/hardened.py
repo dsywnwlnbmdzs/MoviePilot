@@ -1,6 +1,8 @@
 """Opt-in local media deployment policy, not a network sandbox."""
 from __future__ import annotations
 import os
+from collections.abc import Mapping
+from typing import Any
 from types import MappingProxyType
 from urllib.parse import urlsplit
 
@@ -46,7 +48,7 @@ def allowed_plugin(plugin_id: str) -> bool:
     return str(plugin_id or "").lower() == PLUGIN_ID.lower()
 
 
-def matches_locked(key: str, value) -> bool:
+def matches_locked(key: str, value: Any) -> bool:
     if key not in LOCKED:
         return True
     expected = LOCKED[key]
@@ -54,10 +56,16 @@ def matches_locked(key: str, value) -> bool:
         return value is expected or isinstance(value, str) and value.strip().lower() in (
             {"true", "1", "yes", "on"} if expected else {"false", "0", "no", "off"}
         )
-    return value == expected
+    return bool(value == expected)
 
 
-def validate_responses(provider, model, key, endpoint, configured_endpoint) -> None:
+def validate_responses(
+    provider: str,
+    model: str,
+    key: str,
+    endpoint: str,
+    configured_endpoint: str,
+) -> None:
     """Require the owner's saved HTTPS endpoint; never silently fall back."""
     if provider != "openai" or not isinstance(model, str) or not model.strip():
         raise ValueError("Hardened mode requires an OpenAI-compatible Responses model.")
@@ -69,11 +77,12 @@ def validate_responses(provider, model, key, endpoint, configured_endpoint) -> N
         raise ValueError("Save the Responses API base URL before using it.")
     try:
         p = urlsplit(endpoint)
+        hostname = p.hostname or ""
         valid = (
-            p.scheme == "https" and bool(p.hostname) and not p.username and not p.password
+            p.scheme == "https" and bool(hostname) and not p.username and not p.password
             and not p.query and not p.fragment and p.port in (None, 443)
             and not p.path.rstrip("/").lower().endswith(("/responses", "/chat/completions"))
-            and p.hostname.lower() != "api.deepseek.com"
+            and hostname.lower() != "api.deepseek.com"
             and not any(ord(c) <= 32 or ord(c) == 127 for c in endpoint)
         )
     except (ValueError, AttributeError):
@@ -86,12 +95,13 @@ ALLOWED_LLM_PROVIDERS = frozenset({"openai", "chatgpt"})
 CHATGPT_OAUTH_ENDPOINT = "https://chatgpt.com/backend-api/codex"
 
 
-def validate_chatgpt_runtime(model, runtime) -> None:
+def validate_chatgpt_runtime(model: str, runtime: Mapping[str, object]) -> None:
     """Accept only the existing provider's authenticated, fixed OAuth transport."""
     if not isinstance(model, str) or not model.strip():
         raise ValueError("Select a ChatGPT model first.")
+    api_key = runtime.get("api_key")
     if (runtime.get("runtime") != "chatgpt" or runtime.get("auth_mode") != "oauth"
             or runtime.get("use_responses_api") is not True
             or runtime.get("base_url") != CHATGPT_OAUTH_ENDPOINT
-            or not isinstance(runtime.get("api_key"), str) or not runtime["api_key"].strip()):
+            or not isinstance(api_key, str) or not api_key.strip()):
         raise ValueError("Complete ChatGPT device authorization first; no API-key or endpoint fallback.")
