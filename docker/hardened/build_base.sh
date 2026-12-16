@@ -17,7 +17,7 @@ build_local_base() {
             echo 'Compatible cached base unavailable; refusing full rebuild.' >&2
             return 1
         fi
-        docker build "${build_proxy_args[@]}" -f "$work/mp/docker/Dockerfile" \
+        docker build --platform linux/amd64 "${build_proxy_args[@]}" -f "$work/mp/docker/Dockerfile" \
             --build-arg MP_LOCAL_MEDIA_BUILD=1 \
             --build-arg MOVIEPILOT_PYTHON_VARIANT=standard \
             --build-arg MOVIEPILOT_RESOURCES_REF="$resources_commit" \
