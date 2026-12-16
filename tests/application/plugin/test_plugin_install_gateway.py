@@ -791,3 +791,37 @@ async def test_install_holds_lifecycle_on_the_source_plugin_for_clones() -> None
 
     assert result.success is True
     assert held == ["DemoPlugin"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("plugin_id", "repo_url", "release_version"),
+    [
+        ("BlockedPlugin", "local://BlockedPlugin?version=v3", None),
+        ("CloudSubscribe", REPO_URL, None),
+        ("CloudSubscribe", "local://CloudSubscribe?version=v3", "1.7.24"),
+    ],
+)
+async def test_hardened_gateway_rejects_unapproved_or_remote_install_requests(
+    monkeypatch: pytest.MonkeyPatch, plugin_id, repo_url, release_version
+) -> None:
+    """加固模式在读取库存或执行安装前拒绝非批准插件、远程来源和 Release。"""
+    monkeypatch.setattr(gateway_module, "hardened_enabled", lambda: True)
+    monkeypatch.setattr(
+        gateway_module, "allowed_plugin", lambda value: value == "CloudSubscribe"
+    )
+    inventory = AsyncMock(return_value=_inventory())
+    executor = _executor()
+    gateway = _gateway(inventory=inventory, executor=executor)
+
+    result = await gateway.install(
+        plugin_id=plugin_id,
+        repo_url=repo_url,
+        release_version=release_version,
+    )
+
+    assert result.success is False
+    assert result.failure_stage == "admission"
+    assert "approved local plugin" in result.message
+    inventory.assert_not_awaited()
+    executor.execute.assert_not_awaited()
