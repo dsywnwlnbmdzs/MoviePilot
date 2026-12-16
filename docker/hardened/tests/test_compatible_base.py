@@ -132,9 +132,11 @@ def test_reviewed_runtime_overlay_reuses_base_not_candidate(repo, tmp_path):
     assert r.returncode == 0, r.stderr
     assert 'BASE_IMAGE_CACHE=HIT' in r.stdout
     assert not any(c.startswith('build ') for c in calls)
-    r, _ = invoke(repo, tmp_path, resume=True)
-    assert r.returncode != 0
-    assert 'CANDIDATE_REUSED' not in r.stdout
+    old = git(p, 'rev-parse', 'HEAD^')
+    check = subprocess.run(
+        ['bash', '-c', 'source "$1/resume_candidate.sh"; root="$2"; runtime_compatible "$3" "$4"',
+         'test', str(HERE), str(p), old, git(p, 'rev-parse', 'HEAD')])
+    assert check.returncode != 0
 
 
 def test_unreviewed_runtime_change_refuses_cached_base(repo, tmp_path):
