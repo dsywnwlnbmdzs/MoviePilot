@@ -74,6 +74,8 @@ class PluginInstallExecutor(Protocol):
         force: bool,
         local_sync: bool = False,
     ) -> PluginInstallResult:
+        from app.runtime.hardened import BUNDLE_ROOT, allowed_plugin
+        from app.runtime.hardened import enabled as hardened_enabled
         """
         执行已通过来源准入的插件载荷事务。
 
@@ -115,8 +117,6 @@ class PluginInstallGateway:
         self.__market_refresh = market_refresh
 
     async def install(
-        from app.runtime.hardened import BUNDLE_ROOT, allowed_plugin
-        from app.runtime.hardened import enabled as hardened_enabled
         self,
         *,
         plugin_id: str,
