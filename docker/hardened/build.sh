@@ -25,13 +25,14 @@ fi
 export DOCKER_BUILDKIT=1 GIT_TERMINAL_PROMPT=0
 root="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 head="$(git -C "$root" rev-parse HEAD)"
-plugin_commit="${MP_PLUGIN_COMMIT:-2213d6a9f40e969404c5f61ab59be8b9cda5907f}"
+plugin_commit="${MP_PLUGIN_COMMIT:-e28303dec2a558f9857df178404d5436449dffe9}"
+plugin_version="${MP_PLUGIN_VERSION:-1.7.24}"
 resources_commit="${MP_RESOURCES_COMMIT:-f70966208477f0850a901c775747df3327ace7b8}"
 frontend_sha="${MP_FRONTEND_SHA256:-88bd86659cde3a97e2f0764e67abcfbdff1f0cbee2dc36432e7f7af0d2496181}"
 frontend_version="${MP_FRONTEND_VERSION:-v3.3.3}"
 compose_file="${MP_DEPLOY_COMPOSE:-$root/docker/hardened/compose.yaml}"
 candidate="moviepilot-local:media-candidate"
-if ! [[ "$plugin_commit" =~ ^[0-9a-f]{40}$ && "$resources_commit" =~ ^[0-9a-f]{40}$ && "$frontend_sha" =~ ^[0-9a-f]{64}$ && "$frontend_version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-\.][A-Za-z0-9.\-]+)?$ ]]; then
+if ! [[ "$plugin_commit" =~ ^[0-9a-f]{40}$ && "$plugin_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$resources_commit" =~ ^[0-9a-f]{40}$ && "$frontend_sha" =~ ^[0-9a-f]{64}$ && "$frontend_version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-\.][A-Za-z0-9.\-]+)?$ ]]; then
     echo 'Invalid build source pins.' >&2
     exit 1
 fi
@@ -51,8 +52,37 @@ work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/mp" "$work/plugin" "$work/overlay"
 git -C "$root" archive "$head" | tar -xf - -C "$work/mp"
+PYTHONDONTWRITEBYTECODE=1 python3 "$work/mp/docker/hardened/tests/test_ai_policy.py"
 # Honor caller-supplied proxy variables only during builds; never add them to Compose.
+# A single explicit build proxy takes precedence over inherited proxy pairs.
+# Never pass its value in a command line, image label, or Compose configuration.
+if [[ -n "${MP_BUILD_PROXY:-}" ]]; then
+    export http_proxy="$MP_BUILD_PROXY" https_proxy="$MP_BUILD_PROXY"
+    unset ALL_PROXY all_proxy MP_BUILD_PROXY
+fi
 source "$work/mp/docker/hardened/build_proxy.sh"
+if [[ -n "${http_proxy:-}${https_proxy:-}${all_proxy:-}" ]]; then
+    python3 - <<'PY'
+import os
+from urllib.parse import urlsplit
+
+for name in ("http_proxy", "https_proxy", "all_proxy"):
+    raw = os.environ.get(name)
+    if not raw:
+        continue
+    try:
+        url = urlsplit(raw)
+        valid = (url.scheme in {"http", "https", "socks", "socks4", "socks4a", "socks5", "socks5h"}
+                 and bool(url.hostname) and url.port != 0
+                 and url.path in ("", "/") and not url.query and not url.fragment
+                 and not any(c.isspace() or ord(c) < 32 or c == "\\" for c in raw))
+    except ValueError:
+        valid = False
+    if not valid:
+        raise SystemExit(f"BUILD_PROXY_INVALID={name} (use http://host:port)")
+print("BUILD_PROXY_FORMAT=OK")
+PY
+fi
 # The reviewed frontend hash is tied to this MP release. Stop on upstream version changes.
 grep -Fxq "FRONTEND_VERSION = '$frontend_version'" "$work/mp/version.py"
 # Fail early on host download errors, and retain verified compressed assets.
@@ -65,13 +95,48 @@ else
 fi
 git -C "$work/plugin" checkout --quiet --detach FETCH_HEAD
 test "$(git -C "$work/plugin" rev-parse HEAD)" = "$plugin_commit"
+# Run local-only naming and signed-origin migration regressions before any frontend/image build.
+if [ -f "$work/plugin/tests/test_hardened_smart_strm.py" ]; then
+    PYTHONDONTWRITEBYTECODE=1 python3 "$work/plugin/tests/test_hardened_smart_strm.py"
+    PYTHONDONTWRITEBYTECODE=1 python3 "$work/plugin/tests/test_hardened_native_strm_origin.py"
+    echo "STRM_NAMING_REGRESSION=OK"
+fi
+if [[ "$plugin_version" = "1.7.20" || "$plugin_version" = "1.7.21" || "$plugin_version" = "1.7.22" || "$plugin_version" = "1.7.23" || "$plugin_version" = "1.7.24" ]]; then
+    PYTHONDONTWRITEBYTECODE=1 python3 "$work/plugin/tests/test_cloud_routing.py"
+    PYTHONDONTWRITEBYTECODE=1 python3 "$work/plugin/tests/test_unified_cloudsubscribe.py"
+    if [[ "$plugin_version" = "1.7.21" || "$plugin_version" = "1.7.22" || "$plugin_version" = "1.7.23" || "$plugin_version" = "1.7.24" ]]; then
+        PYTHONDONTWRITEBYTECODE=1 python3 "$work/plugin/tests/test_filemanager_sync.py"
+    fi
+    if [[ "$plugin_version" = "1.7.24" ]]; then
+        PYTHONDONTWRITEBYTECODE=1 python3 "$work/plugin/patches/cloudsubscribe-emby/tests/test_inbox_service.py"
+        PYTHONDONTWRITEBYTECODE=1 python3 "$work/plugin/patches/cloudsubscribe-emby/tests/test_scoped_inbox.py"
+    fi
+fi
 # Mount the repository root: Vite writes ../../plugins.v2/cloudsubscribe/dist/assets.
 # The frontend output must survive the temporary build container.
 docker run --platform linux/amd64 --rm --user "$(id -u):$(id -g)" \
     -e HOME=/tmp -e npm_config_cache=/tmp/npm-cache "${frontend_proxy_env[@]}" \
     -v "$work/plugin:/src" -w /src/frontend/cloudsubscribe \
     node:22.16.0-bookworm-slim sh -euc \
-    'npx --yes pnpm@10.25.0 install --frozen-lockfile && npx --yes pnpm@10.25.0 build'
+    'run_pnpm() {
+        npx --yes pnpm@10.25.0 "$@" || {
+            rc=$?
+            # The temporary container is removed on exit. Classify URL errors
+            # without printing npm logs, registry addresses or credentials.
+            if grep -q ERR_INVALID_URL /tmp/npm-cache/_logs/*.log 2>/dev/null; then
+                if grep -Eq "at getProxy |@npmcli/agent/lib/proxy" /tmp/npm-cache/_logs/*.log 2>/dev/null; then
+                    echo NPM_INVALID_URL_SOURCE=proxy >&2
+                else
+                    echo NPM_INVALID_URL_SOURCE=unknown >&2
+                fi
+            fi
+            exit "$rc"
+        }
+    }
+    echo FRONTEND_STAGE=install
+    run_pnpm install --frozen-lockfile
+    echo FRONTEND_STAGE=build
+    run_pnpm build'
 frontend_dist="$work/plugin/plugins.v2/cloudsubscribe/dist"
 if [ ! -s "$frontend_dist/assets/remoteEntry.js" ]; then
     echo 'CloudSubscribe frontend output missing from the plugin checkout.' >&2
@@ -82,11 +147,25 @@ python3 "$work/mp/docker/hardened/prepare_bundle.py" \
     --frontend-dist "$frontend_dist" \
     --output "$work/overlay/bundle"
 cp "$work/mp/docker/hardened/Dockerfile" "$work/overlay/Dockerfile"
-cp "$work/mp/docker/hardened/verify_build_inputs.py" "$work/mp/docker/hardened/prepare_browser.py" "$work/overlay/"
+# Copy the exact committed projection module, never an untracked local edit.
+git -C "$root" show "$head:app/runtime/extensions/plugin/projection.py" > "$work/overlay/projection.py"
+projection_sha="$(sha256sum "$work/overlay/projection.py")"
+projection_sha="${projection_sha%% *}"
+[[ "$projection_sha" =~ ^[0-9a-f]{64}$ ]]
+# AI and file-manager Python overlay: no dependency or frontend-base changes.
+for path in "${ai_overlay_paths[@]}"; do
+    mkdir -p "$work/overlay/ai-overlay/$(dirname "$path")"
+    git -C "$root" show "$head:$path" > "$work/overlay/ai-overlay/$path"
+done
+ai_sha="$(ai_overlay_hashes "$head")"
+cp "$work/mp/docker/hardened/verify_build_inputs.py" "$work/mp/docker/hardened/prepare_browser.py" \
+    "$work/mp/docker/hardened/patch_python_warnings.py" "$work/overlay/"
 source "$work/mp/docker/hardened/build_base.sh"
 build_local_base
 docker build --platform linux/amd64 "${build_proxy_args[@]}" --build-arg BASE_IMAGE=moviepilot-local:base \
     --build-arg CLOUDSUBSCRIBE_COMMIT="$plugin_commit" \
+    --build-arg MP_PROJECTION_SHA256="$projection_sha" \
+    --build-arg MP_AI_OVERLAY_SHA256="$ai_sha" \
     --label "org.opencontainers.image.revision=$head" \
     --label "org.moviepilot.cloudsubscribe.revision=$plugin_commit" \
     -t "$candidate" "$work/overlay"
@@ -94,6 +173,7 @@ docker image inspect "$candidate" --format '{{.Id}}' >/dev/null
 fi
 # Check the actual image offline before starting any persistent service.
 check_candidate_image
+python3 "$root/docker/hardened/deployment_check.py" verify-candidate "$candidate" "$plugin_commit" "$plugin_version"
 echo "LOCAL_MEDIA_IMAGE_BUILD=OK"
 if $start; then
     # Separate fresh defaults: never migrate, remove or chmod old installations.
@@ -128,5 +208,6 @@ if $start; then
     fi
     docker compose -f "$compose_file" up -d
     python3 "$root/docker/hardened/deployment_check.py" wait "$compose_file"
+    python3 "$root/docker/hardened/deployment_check.py" verify-running "$compose_file" "$plugin_commit" "$plugin_version"
     echo "LOCAL_MEDIA_SERVICES_STARTED=YES"
 fi
