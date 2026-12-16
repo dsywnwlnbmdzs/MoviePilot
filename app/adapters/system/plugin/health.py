@@ -836,6 +836,15 @@ class PluginRuntimeHealth:
             failures.append(message)
         return cls.__free_threaded_preflight_verdict(failures)
 
+    @staticmethod
+    def __normalize_dependency_files(
+        dependency_files: Path | Sequence[Path],
+    ) -> tuple[Path, ...]:
+        """统一依赖清单输入，避免同步与异步入口产生不同解析结果。"""
+        if isinstance(dependency_files, Path):
+            return (dependency_files,)
+        return tuple(Path(item) for item in dependency_files)
+
     @classmethod
     def install_packages_with_fallback(
         cls,
@@ -843,10 +852,8 @@ class PluginRuntimeHealth:
         find_links_dirs: Optional[List[Path]] = None,
     ) -> Tuple[bool, str]:
         """安装插件依赖；加固镜像只验证预装依赖，不在运行时写入环境。"""
-        resolved_dependency_files = (
-            (dependency_files,)
-            if isinstance(dependency_files, Path)
-            else tuple(Path(item) for item in dependency_files)
+        resolved_dependency_files = cls.__normalize_dependency_files(
+            dependency_files
         )
         if not resolved_dependency_files:
             return False, "没有传入插件依赖清单"
@@ -1109,10 +1116,8 @@ class PluginRuntimeHealth:
         find_links_dirs: Optional[List[Path]] = None,
     ) -> Tuple[bool, str]:
         """异步安装插件依赖；加固镜像只验证预装依赖。"""
-        resolved_dependency_files = (
-            (dependency_files,)
-            if isinstance(dependency_files, Path)
-            else tuple(Path(item) for item in dependency_files)
+        resolved_dependency_files = cls.__normalize_dependency_files(
+            dependency_files
         )
         if not resolved_dependency_files:
             return False, "没有传入插件依赖清单"
