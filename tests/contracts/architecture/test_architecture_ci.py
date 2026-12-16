@@ -138,7 +138,7 @@ def test_coverage_jobs_parallelize_data_and_keep_one_global_ratchet() -> None:
     report_job = workflow["jobs"]["coverage-report"]
     report_steps = report_job["steps"]
     assert workflow["on"]["pull_request"]["branches"] == ["v3", "security/hardened"]
-    assert workflow["on"]["push"]["branches"] == ["v3", "security/hardened"]
+    assert workflow["on"]["push"]["branches"] == ["v3"]
     assert "workflow_dispatch" in workflow["on"]
     assert shard_job["runs-on"] == "ubuntu-latest"
     assert shard_job["name"] == "Unit Tests with Coverage (${{ matrix.shard }})"
