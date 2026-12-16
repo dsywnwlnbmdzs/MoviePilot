@@ -1,0 +1,70 @@
+name: Architecture Baseline Preview
+
+on:
+  push:
+    branches:
+      - security/hardened
+    paths:
+      - ".github/workflows/architecture-baseline-preview.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout exact commit
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+
+      - name: Set up Python and uv
+        uses: astral-sh/setup-uv@v10.0.1
+        with:
+          python-version: "3.14"
+          enable-cache: true
+          cache-dependency-glob: |
+            pyproject.toml
+            uv.lock
+
+      - name: Install locked dependencies
+        run: uv sync --locked
+
+      - name: Regenerate candidate host snapshots in ephemeral workspace
+        run: |
+          cp tests/fixtures/architecture/dependency-baseline.json /tmp/dependency-baseline.before.json
+          uv run --locked --no-sync python scripts/architecture/baseline.py --write-host
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          before = json.loads(Path("/tmp/dependency-baseline.before.json").read_text())
+          after = json.loads(Path("tests/fixtures/architecture/dependency-baseline.json").read_text())
+          for key in sorted(before.keys() | after.keys()):
+              if before.get(key) != after.get(key):
+                  print(f"CHANGED_SECTION={key}")
+                  if key == "strongly_connected_components":
+                      old = {tuple(item) for item in before.get(key, [])}
+                      new = {tuple(item) for item in after.get(key, [])}
+                      for item in sorted(old - new):
+                          print("REMOVED_SCC=" + " | ".join(item))
+                      for item in sorted(new - old):
+                          print("ADDED_SCC=" + " | ".join(item))
+                  elif key in {"edges", "imports"}:
+                      old = set(before.get(key, []))
+                      new = set(after.get(key, []))
+                      for item in sorted(old - new):
+                          print("REMOVED_EDGE=" + str(item))
+                      for item in sorted(new - old):
+                          print("ADDED_EDGE=" + str(item))
+                  else:
+                      print("OLD_VALUE=" + json.dumps(before.get(key), ensure_ascii=False, sort_keys=True)[:3000])
+                      print("NEW_VALUE=" + json.dumps(after.get(key), ensure_ascii=False, sort_keys=True)[:3000])
+          PY
+          echo "BASELINE_PREVIEW_ONLY=YES"
+          git diff --stat
+          git status --short
