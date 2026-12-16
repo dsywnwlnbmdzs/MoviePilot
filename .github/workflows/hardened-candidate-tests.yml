@@ -52,10 +52,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - name: Checkout stable branch
+      - name: Checkout exact candidate commit
         uses: actions/checkout@v7
         with:
-          ref: security/hardened
+          ref: ${{ github.sha }}
 
       - name: Verify Docker engine
         run: docker info
