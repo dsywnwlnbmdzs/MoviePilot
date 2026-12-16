@@ -74,8 +74,6 @@ class PluginInstallExecutor(Protocol):
         force: bool,
         local_sync: bool = False,
     ) -> PluginInstallResult:
-        from app.runtime.hardened import BUNDLE_ROOT, allowed_plugin
-        from app.runtime.hardened import enabled as hardened_enabled
         """
         执行已通过来源准入的插件载荷事务。
 
@@ -130,9 +128,6 @@ class PluginInstallGateway:
         startup_token: PluginStartupLease | None = None,
         local_sync: bool = False,
     ) -> PluginInstallResult:
-        from app.runtime.hardened import BUNDLE_ROOT, allowed_plugin
-        from app.runtime.hardened import enabled as hardened_enabled
-
         """
         读取冻结库存并执行一次不能绕过来源身份的插件写入。
 
@@ -147,6 +142,9 @@ class PluginInstallGateway:
         Release tag 由索引里的 version 拼出，沿用缓存索引会把同一个旧版本重装一遍
         还提示更新成功。重读只覆盖这些仓库，其余市场仍走缓存。
         """
+        from app.runtime.hardened import BUNDLE_ROOT, allowed_plugin
+        from app.runtime.hardened import enabled as hardened_enabled
+
         plugin_id = self.__source_plugin_id(plugin_id)
         if hardened_enabled() and (
             not allowed_plugin(plugin_id) or (repo_url and not repo_url.startswith("local://")) or release_version
