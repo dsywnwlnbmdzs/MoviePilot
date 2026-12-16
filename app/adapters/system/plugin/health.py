@@ -1122,7 +1122,7 @@ class PluginRuntimeHealth:
         if not resolved_dependency_files:
             return False, "没有传入插件依赖清单"
         if hardened_enabled():
-            return await asyncio.to_thread(
+            return await _await_thread_operation(
                 verify_preinstalled, resolved_dependency_files
             )
         return await cls.__async_install_packages_with_fallback_unhardened(
