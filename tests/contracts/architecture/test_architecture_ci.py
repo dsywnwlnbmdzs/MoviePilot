@@ -250,7 +250,7 @@ def test_pylint_workflow_runs_for_v3_pull_requests_and_pushes():
     workflow = _load_workflow("pylint.yml")
     commands = _step_commands(workflow, "pylint")
 
-    assert workflow["on"]["pull_request"]["branches"] == ["v3"]
+    assert workflow["on"]["pull_request"]["branches"] == ["v3", "security/hardened"]
     assert workflow["on"]["push"]["branches"] == ["v3"]
     assert "changed-python-files.txt" in commands
     assert "xargs uv run --locked --no-sync pylint" in commands
