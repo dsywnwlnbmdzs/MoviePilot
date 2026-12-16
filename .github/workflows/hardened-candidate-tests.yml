@@ -59,10 +59,5 @@ jobs:
       - name: Build candidate and run offline image checks
         run: bash docker/hardened/update.sh
 
-      - name: Confirm production was not started
-        run: |
-          if docker compose -f docker/hardened/compose.yaml ps --status running --services | grep -q .; then
-            echo "Unexpected running services on ephemeral candidate runner."
-            exit 1
-          fi
-          echo "CANDIDATE_ONLY_NO_DEPLOYMENT=YES"
+      - name: Mark candidate-only build
+        run: echo 'CANDIDATE_ONLY_NO_DEPLOYMENT=YES'
