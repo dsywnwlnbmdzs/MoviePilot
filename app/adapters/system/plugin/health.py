@@ -939,49 +939,49 @@ class PluginRuntimeHealth:
         constraints_file: Optional[Path],
     ) -> Tuple[bool, str]:
         """串行执行安装策略，并对每次写入后的主程序环境进行健康复核。"""
-        with cls._package_install_lock:
-                    loaded_modules_before_install = set(sys.modules.keys())
-                    baseline_health = cls.__run_runtime_healthcheck()
-                    baseline_health_message = cls.__runtime_health_regression_message({}, baseline_health)
-                    if baseline_health_message:
+with cls._package_install_lock:
+            loaded_modules_before_install = set(sys.modules.keys())
+            baseline_health = cls.__run_runtime_healthcheck()
+            baseline_health_message = cls.__runtime_health_regression_message({}, baseline_health)
+            if baseline_health_message:
+                logger.warning(
+                    f"[UV] 安装前运行环境已存在异常，本次安装仅拦截新增异常：{baseline_health_message}"
+                )
+            # 遍历策略进行安装
+            last_error = ""
+            for strategy in strategies:
+                logger.debug(
+                    f"[UV] 尝试使用策略：{strategy.strategy_name} 安装依赖，"
+                    f"命令：{' '.join(strategy.safe_log_command)}"
+                )
+                success, message = SystemUtils.execute_with_subprocess(
+                    strategy.command,
+                    env=strategy.env,
+                    safe_command=strategy.safe_log_command,
+                )
+                if success:
+                    logger.debug(f"[UV] 策略：{strategy.strategy_name} 安装依赖成功，输出：{message}")
+                current_health = cls.__run_runtime_healthcheck()
+                health_message = cls.__installation_regression(success, baseline_health, current_health)
+                recovery = cls.__repair_install_runtime(health_message, constraints_file, baseline_health)
+                if success and recovery.state == _RecoveryState.UNCHANGED:
+                    remaining_health_message = cls.__runtime_health_regression_message({}, current_health)
+                    if remaining_health_message:
                         logger.warning(
-                            f"[UV] 安装前运行环境已存在异常，本次安装仅拦截新增异常：{baseline_health_message}"
+                            f"[UV] 依赖安装成功，安装前已有的运行环境异常仍然存在："
+                            f"{remaining_health_message}"
                         )
-                    # 遍历策略进行安装
-                    last_error = ""
-                    for strategy in strategies:
-                        logger.debug(
-                            f"[UV] 尝试使用策略：{strategy.strategy_name} 安装依赖，"
-                            f"命令：{' '.join(strategy.safe_log_command)}"
-                        )
-                        success, message = SystemUtils.execute_with_subprocess(
-                            strategy.command,
-                            env=strategy.env,
-                            safe_command=strategy.safe_log_command,
-                        )
-                        if success:
-                            logger.debug(f"[UV] 策略：{strategy.strategy_name} 安装依赖成功，输出：{message}")
-                        current_health = cls.__run_runtime_healthcheck()
-                        health_message = cls.__installation_regression(success, baseline_health, current_health)
-                        recovery = cls.__repair_install_runtime(health_message, constraints_file, baseline_health)
-                        if success and recovery.state == _RecoveryState.UNCHANGED:
-                            remaining_health_message = cls.__runtime_health_regression_message({}, current_health)
-                            if remaining_health_message:
-                                logger.warning(
-                                    f"[UV] 依赖安装成功，安装前已有的运行环境异常仍然存在："
-                                    f"{remaining_health_message}"
-                                )
-                        elif success and recovery.state == _RecoveryState.STILL_BROKEN:
-                            logger.error(f"[UV] 主程序依赖恢复后仍未通过健康检查：{recovery.detail}")
-                        result = cls.__installation_result(success, message, strategy.strategy_name, recovery)
-                        if result is not None:
-                            if result[0]:
-                                loaded_modules_after_install = set(sys.modules.keys())
-                                loaded_modules_during_install = loaded_modules_after_install - loaded_modules_before_install
-                                logger.debug(f"[UV] 已刷新导入系统，新加载的模块: {loaded_modules_during_install}")
-                            return result
-                        last_error = message
-        return cls.__exhausted_install_result(last_error)
+                elif success and recovery.state == _RecoveryState.STILL_BROKEN:
+                    logger.error(f"[UV] 主程序依赖恢复后仍未通过健康检查：{recovery.detail}")
+                result = cls.__installation_result(success, message, strategy.strategy_name, recovery)
+                if result is not None:
+                    if result[0]:
+                        loaded_modules_after_install = set(sys.modules.keys())
+                        loaded_modules_during_install = loaded_modules_after_install - loaded_modules_before_install
+                        logger.debug(f"[UV] 已刷新导入系统，新加载的模块: {loaded_modules_during_install}")
+                    return result
+                last_error = message
+return cls.__exhausted_install_result(last_error)
 
     @classmethod
     async def __async_run_runtime_healthcheck(cls) -> Dict[str, Tuple[bool, str]]:
