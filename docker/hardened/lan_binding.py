@@ -98,6 +98,9 @@ def existing_binding(compose):
                                       "{{json .HostConfig.PortBindings}}", container_id))
         try:
             for port in ports:
+                # Also accept the short-lived native-only candidate layout.
+                if name == "moviepilot" and port == 8097 and "8097/tcp" not in bindings:
+                    port = 9527
                 entries = bindings[f"{port}/tcp"]
                 if len(entries) != 1 or entries[0].get("HostPort") != str(port):
                     raise BindError("Unexpected existing media port binding.")

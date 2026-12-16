@@ -32,7 +32,9 @@ from app.chain.media import MediaChain
 from app.chain.storage import StorageChain
 from app.chain.transfer.facade import TransferChain
 from app.foundation import text as text_tools
+from app.runtime.events import eventmanager
 from app.runtime.localization import LocaleHelper
+from app.runtime.log import logger
 from app.runtime.progress import ProgressHelper
 from app.schemas.common import ManageRequest as _SchemaManageRequest
 from app.schemas.file import FileItem as _SchemaFileItem
@@ -42,7 +44,7 @@ from app.schemas.storage import StorageCatalogOption as _SchemaStorageCatalogOpt
 from app.schemas.storage import StorageInstanceSettings as _SchemaStorageInstanceSettings
 from app.schemas.storage import StorageOption as _SchemaStorageOption
 from app.schemas.system import TransferDirectoryConf as _SchemaTransferDirectoryConf
-from app.schemas.types import ProgressKey, StorageSchema, SystemConfigKey
+from app.schemas.types import ChainEventType, EventType, ProgressKey, StorageSchema, SystemConfigKey
 
 router = ResponseAPIRouter()
 
@@ -551,10 +553,66 @@ def delete(
     :param _: 依赖注入的已登录管理身份，仅用于权限校验
     """
     fileitem = _ensure_manage_storage_item(fileitem, _)
+    change = _prepare_storage_delete(fileitem)
     result = StorageChain().delete_file(fileitem)
+    _log_storage_change(fileitem, bool(result))
     if result:
+        if change:
+            try:
+                eventmanager.send_event(EventType.StorageChanged, change)
+            except Exception as exc:
+                logger.warning("远端删除通知失败：%s", type(exc).__name__)
         return _SchemaResponse(success=True)
     return _SchemaResponse(success=False)
+
+
+def _log_storage_change(fileitem: _SchemaFileItem, success: bool, new_name: str = "") -> None:
+    """
+    在系统日志记录操作结果，只显示文件名，去除控制字符及链接参数。
+
+    :param fileitem: 实际操作的条目
+    :param success: 提供方返回的结果
+    :param new_name: 改名目标，删除时留空
+    """
+    def label(value: str) -> str:
+        """
+        限制单条日志长度并过滤敏感的链接和参数。
+
+        :param value: 待记录的名称
+        :return: 单行显示名
+        """
+        if re.search(r"(?i)://|[?&#]|token=|cookie=|(?:[0-9]{1,3}\.){3}[0-9]{1,3}", value):
+            return "[已隐藏]"
+        return "".join(c for c in value if c.isprintable())[:255]
+
+    old = label(posixpath.basename((fileitem.path or "").rstrip("/")))
+    operation = f"改名 {old} → {label(new_name)}" if new_name else f"删除 {old}"
+    logger.info("【文件管理】%s %s", operation, "成功" if success else "失败")
+
+
+def _prepare_storage_delete(fileitem: _SchemaFileItem) -> dict[str, Any] | None:
+    """
+    在远端对象仍可读取时让插件记录身份，不能改动实际删除参数。
+
+    :param fileitem: 已完成权限校验的条目
+    :return: 用于删除成功通知的独立数据
+    """
+    if (not fileitem.storage or fileitem.storage == StorageSchema.Local.value or not fileitem.fileid
+            or not fileitem.path or fileitem.type not in ("file", "dir")):
+        return None
+    try:
+        data = {
+            "operation": "delete", "storage": fileitem.storage,
+            "provider": StorageHelper().get_storage_type(fileitem.storage),
+            "items": [{"storage": fileitem.storage, "path": fileitem.path,
+                       "type": fileitem.type, "fileid": fileitem.fileid}],
+            "observations": {},
+        }
+        eventmanager.send_event(ChainEventType.StorageDeleting, data)
+        return data
+    except Exception as exc:
+        logger.warning("远端删除前通知失败：%s", type(exc).__name__)
+        return None
 
 
 def _cleanup_remote_temp_file(fileitem: _SchemaFileItem, tmp_file: Path) -> None:
@@ -657,12 +715,59 @@ def rename(
     :param recursive: 是否递归修改
     :param _: 依赖注入的已登录管理身份，仅用于权限校验
     """
+    changes: list[dict[str, str]] = []
+    try:
+        return _rename_storage_item(fileitem, new_name, recursive, _, changes)
+    finally:
+        # 递归处理可能中途失败，已在远端生效的子项仍需一起通知。
+        if changes:
+            _publish_storage_renames(changes)
+
+
+def _publish_storage_renames(changes: list[dict[str, str]]) -> None:
+    """
+    按存储实例发布成功项，不传递下载凭据或原始文件对象。
+
+    :param changes: 本次操作已完成的远端改名
+    """
+    try:
+        groups: dict[str, list[dict[str, str]]] = {}
+        for item in changes:
+            groups.setdefault(item["storage"], []).append(item)
+        for storage, items in groups.items():
+            eventmanager.send_event(EventType.StorageChanged, {
+                "operation": "rename", "provider": StorageHelper().get_storage_type(storage),
+                "storage": storage,
+                "items": items,
+            })
+    except Exception as exc:
+        # 通知失败不能让客户端重试已成功执行的远端写入。
+        logger.warning("远端改名通知失败：%s", type(exc).__name__)
+
+
+def _rename_storage_item(
+    fileitem: _SchemaFileItem,
+    new_name: str,
+    recursive: Optional[bool],
+    principal: ApiPrincipal,
+    changes: list[dict[str, str]],
+) -> _SchemaResponse[Any]:
+    """
+    逐项校验管理权限并收集实际成功的改名。
+
+    :param fileitem: 来源条目
+    :param new_name: 新名称
+    :param recursive: 是否递归处理
+    :param principal: 当前管理身份
+    :param changes: 共享的成功项集合
+    :return: 当前项操作结果
+    """
     if not new_name:
         return _SchemaResponse(success=False, message="新名称为空")
     if not _is_safe_storage_child_name(new_name):
         return _SchemaResponse(success=False, message="名称不能包含路径分隔符")
-    fileitem = _ensure_manage_storage_item(fileitem, _)
-    _ensure_manage_storage_path(_storage_sibling_item(fileitem, new_name), _)
+    fileitem = _ensure_manage_storage_item(fileitem, principal)
+    _ensure_manage_storage_path(_storage_sibling_item(fileitem, new_name), principal)
 
     # 重命名目录内文件
     if recursive:
@@ -703,11 +808,12 @@ def rename(
                 if not new_path:
                     progress.end()
                     return _SchemaResponse(success=False, message=f"{sub_path.name} 未识别到新名称")
-                ret: _SchemaResponse[Any] = rename(
+                ret = _rename_storage_item(
                     fileitem=sub_file,
                     new_name=Path(new_path).name,
                     recursive=False,
-                    _=_,
+                    principal=principal,
+                    changes=changes,
                 )
                 if not ret.success:
                     progress.end()
@@ -715,6 +821,14 @@ def rename(
             progress.end()
     # 重命名自己
     result = StorageChain().rename_file(fileitem, new_name)
+    _log_storage_change(fileitem, bool(result), new_name)
     if result:
+        if (fileitem.storage and fileitem.storage != StorageSchema.Local.value
+                and fileitem.path and fileitem.fileid and fileitem.type in ("file", "dir")
+                and posixpath.basename(fileitem.path.rstrip("/")) != new_name):
+            changes.append({
+                "storage": fileitem.storage, "fileid": fileitem.fileid, "type": fileitem.type,
+                "path": fileitem.path, "new_name": new_name,
+            })
         return _SchemaResponse(success=True)
     return _SchemaResponse(success=False)

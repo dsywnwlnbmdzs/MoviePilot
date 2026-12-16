@@ -107,3 +107,46 @@ def test_candidate_with_incompatible_base_refused(repo, tmp_path, fault):
     r, calls = invoke(repo, tmp_path, resume=True, **{fault: True})
     assert r.returncode != 0
     assert 'CANDIDATE_REUSED' not in r.stdout
+
+def test_overlay_compatibility_reuses_base_but_not_old_candidate(repo, tmp_path):
+    p, built = repo
+    (p / 'docker/hardened/patch_python_warnings.py').write_text('overlay repair\n')
+    git(p, 'add', '.')
+    git(p, 'commit', '-qm', 'overlay dependency repair')
+    r, calls = invoke(repo, tmp_path)
+    assert r.returncode == 0, r.stderr
+    assert 'BASE_IMAGE_CACHE=HIT' in r.stdout
+    assert not any(c.startswith('build ') for c in calls)
+    old = git(p, 'rev-parse', 'HEAD^')
+    check = subprocess.run(['bash', '-c', 'source "$1/resume_candidate.sh"; root="$2"; runtime_compatible "$3" "$4"', 'test', str(HERE), str(p), old, git(p,'rev-parse','HEAD')])
+    assert check.returncode != 0
+
+def test_reviewed_runtime_overlay_reuses_base_not_candidate(repo, tmp_path):
+    p, _ = repo
+    target = p / 'app/adapters/system/plugin/health.py'
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text('reviewed overlay change\n')
+    git(p, 'add', '.')
+    git(p, 'commit', '-qm', 'reviewed runtime overlay')
+    r, calls = invoke(repo, tmp_path)
+    assert r.returncode == 0, r.stderr
+    assert 'BASE_IMAGE_CACHE=HIT' in r.stdout
+    assert not any(c.startswith('build ') for c in calls)
+    old = git(p, 'rev-parse', 'HEAD^')
+    check = subprocess.run(
+        ['bash', '-c', 'source "$1/resume_candidate.sh"; root="$2"; runtime_compatible "$3" "$4"',
+         'test', str(HERE), str(p), old, git(p, 'rev-parse', 'HEAD')])
+    assert check.returncode != 0
+
+
+def test_unreviewed_runtime_change_refuses_cached_base(repo, tmp_path):
+    p, _ = repo
+    target = p / 'app/other_runtime.py'
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text('unreviewed runtime change\n')
+    git(p, 'add', '.')
+    git(p, 'commit', '-qm', 'unreviewed runtime change')
+    r, calls = invoke(repo, tmp_path)
+    assert r.returncode != 0
+    assert 'refusing full rebuild' in r.stderr
+    assert not any(c.startswith('build ') for c in calls)

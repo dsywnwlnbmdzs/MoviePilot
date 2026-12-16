@@ -1759,7 +1759,7 @@
     ],
     "dynamic_consumer_count": 1,
     "dynamic_producer_count": 2,
-    "event_count": 55,
+    "event_count": 57,
     "event_index": {
       "ChainEventType.AgentLLMProvider": {
         "consumer_fingerprints": [],
@@ -1865,6 +1865,12 @@
         "consumer_fingerprints": [],
         "producer_fingerprints": [
           "7d564f9e9178c7d4d8b10604b35ee34617b75c952f30aa03f6f2dcbce6c7923a"
+        ]
+      },
+      "ChainEventType.StorageDeleting": {
+        "consumer_fingerprints": [],
+        "producer_fingerprints": [
+          "2e3cc33e95d4086fac4f2c7995f29c61e8cb7f8b9528ae0387c561b57e9a1314"
         ]
       },
       "ChainEventType.StorageOperSelection": {
@@ -2057,6 +2063,13 @@
           "9ca1f49946d2bcfdf0bbb3559e1a129ee1506ceb7773a0efcd374784df99474f"
         ]
       },
+      "EventType.StorageChanged": {
+        "consumer_fingerprints": [],
+        "producer_fingerprints": [
+          "815fb0c4b8928919d6b3f755afeb55cde64eaa4f4f4f00442055dd3bb88f9899",
+          "8f39e0dc9a03d3029513f5cc706f554526acd7f2620353b97b2a341e2b477a52"
+        ]
+      },
       "EventType.SubscribeAdded": {
         "consumer_fingerprints": [],
         "producer_fingerprints": [
@@ -2142,11 +2155,11 @@
         ]
       }
     },
-    "fact_count": 99,
+    "fact_count": 102,
     "invalid_consumer_count": 0,
     "invalid_producer_count": 0,
-    "producer_call_count": 79,
-    "producer_event_reference_count": 79,
+    "producer_call_count": 82,
+    "producer_event_reference_count": 82,
     "producers": [
       {
         "caller": "app.agent.orchestrator",
@@ -2266,6 +2279,42 @@
         "invalid": false,
         "method": "send_event",
         "qualname": "source",
+        "receiver_kind": "canonical_singleton"
+      },
+      {
+        "caller": "app.api.endpoints.storage",
+        "dynamic": false,
+        "events": [
+          "ChainEventType.StorageDeleting"
+        ],
+        "fingerprint": "2e3cc33e95d4086fac4f2c7995f29c61e8cb7f8b9528ae0387c561b57e9a1314",
+        "invalid": false,
+        "method": "send_event",
+        "qualname": "_prepare_storage_delete",
+        "receiver_kind": "canonical_singleton"
+      },
+      {
+        "caller": "app.api.endpoints.storage",
+        "dynamic": false,
+        "events": [
+          "EventType.StorageChanged"
+        ],
+        "fingerprint": "815fb0c4b8928919d6b3f755afeb55cde64eaa4f4f4f00442055dd3bb88f9899",
+        "invalid": false,
+        "method": "send_event",
+        "qualname": "_publish_storage_renames",
+        "receiver_kind": "canonical_singleton"
+      },
+      {
+        "caller": "app.api.endpoints.storage",
+        "dynamic": false,
+        "events": [
+          "EventType.StorageChanged"
+        ],
+        "fingerprint": "8f39e0dc9a03d3029513f5cc706f554526acd7f2620353b97b2a341e2b477a52",
+        "invalid": false,
+        "method": "send_event",
+        "qualname": "delete",
         "receiver_kind": "canonical_singleton"
       },
       {
@@ -3096,7 +3145,7 @@
       }
     ],
     "static_consumer_count": 19,
-    "static_producer_call_count": 77
+    "static_producer_call_count": 80
   },
   "event_specs": {
     "ChainEventType.AgentLLMProvider": {
@@ -3342,6 +3391,21 @@
       "output_contract": "ResourceSubmitOutputContractData",
       "payload_contract": "ResourceSubmitContractData",
       "payload_mode": "snapshot",
+      "schema_version": 1,
+      "sensitive_fields": [],
+      "validation_mode": "diagnostic",
+      "visibility": "plugin_public"
+    },
+    "ChainEventType.StorageDeleting": {
+      "delivery": "ephemeral",
+      "error_behavior": "stop_chain",
+      "input_contract": "StorageChangeEventData",
+      "legacy_reason": null,
+      "mode": "chain",
+      "ordering": "priority_serial",
+      "output_contract": null,
+      "payload_contract": "StorageChangeEventData",
+      "payload_mode": "runtime",
       "schema_version": 1,
       "sensitive_fields": [],
       "validation_mode": "diagnostic",
@@ -3746,6 +3810,21 @@
       "ordering": "priority_queue",
       "output_contract": null,
       "payload_contract": "SiteEventData",
+      "payload_mode": "runtime",
+      "schema_version": 1,
+      "sensitive_fields": [],
+      "validation_mode": "diagnostic",
+      "visibility": "plugin_public"
+    },
+    "EventType.StorageChanged": {
+      "delivery": "ephemeral",
+      "error_behavior": "notify",
+      "input_contract": "StorageChangeEventData",
+      "legacy_reason": null,
+      "mode": "broadcast",
+      "ordering": "priority_queue",
+      "output_contract": null,
+      "payload_contract": "StorageChangeEventData",
       "payload_mode": "runtime",
       "schema_version": 1,
       "sensitive_fields": [],
