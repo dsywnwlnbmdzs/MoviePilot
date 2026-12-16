@@ -543,6 +543,7 @@ SCHEMA_EXPORTS = {
     'Storage': ('app.schemas.dashboard', 'Storage'),
     'StorageAuthUrlData': ('app.schemas.storage', 'StorageAuthUrlData'),
     'StorageCatalogOption': ('app.schemas.storage', 'StorageCatalogOption'),
+    'StorageChangeEventData': ('app.schemas.event', 'StorageChangeEventData'),
     'StorageConf': ('app.schemas.system', 'StorageConf'),
     'StorageInstanceSettings': ('app.schemas.storage', 'StorageInstanceSettings'),
     'StorageLoginStatusData': ('app.schemas.storage', 'StorageLoginStatusData'),
