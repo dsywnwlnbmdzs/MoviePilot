@@ -56,7 +56,6 @@ def setup(tmp_path):
     resources = init(tmp_path/'resources', 'main', {'resource': 'fixture'})
     mp = fork(base_mp, tmp_path/'mp-fork')
     plugin = fork(base_plugin, tmp_path/'plugin-fork')
-    git(plugin, 'branch', '-m', 'fix/cloudsubscribe-unified-1.7.20')
     commit(plugin, 'patch.txt', 'plugin patch\n')
     scriptdir = mp/'docker/hardened'; scriptdir.mkdir(parents=True)
     (scriptdir/'update.sh').write_bytes((HERE/'update.sh').read_bytes())
@@ -90,7 +89,7 @@ def test_local_merges_keep_fork_unchanged(setup):
     heads = git(mp, 'rev-parse', 'HEAD'), git(plugin, 'rev-parse', 'HEAD')
     result=run(setup)
     assert result.returncode == 0, result.stderr
-    assert 'PLUGIN_SOURCE_REF=fix/cloudsubscribe-unified-1.7.20' in result.stdout
+    assert 'PLUGIN_SOURCE_REF=security/hardened' in result.stdout
     assert log.read_text().splitlines() == ['v3.3.4', 'a'*64, git(resources,'rev-parse','HEAD'), 'build-only']
     assert heads == (git(mp,'rev-parse','HEAD'),git(plugin,'rev-parse','HEAD'))
 
