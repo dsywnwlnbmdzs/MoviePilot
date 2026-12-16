@@ -9,7 +9,6 @@ on:
   push:
     branches:
       - v3
-      - security/hardened
   # 允许手动触发
   workflow_dispatch:
 
