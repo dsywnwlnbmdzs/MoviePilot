@@ -73,7 +73,7 @@ def test_dockerfile_keeps_system_refresh_and_browser_deps_cache_boundaries() -> 
     assert "--require-hashes" in browser_stage
     assert "playwright install-deps" not in final_stage
 
-    venv_copy = final_stage.index("COPY --from=prepare_venv --chmod=777 ${VENV_PATH} ${VENV_PATH}")
+    venv_copy = final_stage.index("COPY --from=prepare_venv --chmod=755 ${VENV_PATH} ${VENV_PATH}")
     refresh_arg = final_stage.index('ARG MOVIEPILOT_SYSTEM_REFRESH_ID=""')
     stamp = final_stage.index("COPY docker/system-baseline /etc/moviepilot/system-baseline")
     upgrade = final_stage.index("upgrade; \\")
