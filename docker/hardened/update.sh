@@ -16,9 +16,10 @@ work="$(mktemp -d)"
 trap 'rm -rf -- "$work"' EXIT
 
 merge_upstream() {
-    local target="$1" upstream="$2" branch="$3" fork_head
+    local target="$1" upstream="$2" branch="$3" fork_head upstream_head
     fork_head="$(git -C "$target" rev-parse HEAD)"
     git -C "$target" fetch --no-tags "$upstream" "refs/heads/$branch"
+    upstream_head="$(git -C "$target" rev-parse FETCH_HEAD)"
     if ! git -C "$target" -c core.hooksPath=/dev/null \
         -c user.name='Local Media Build' -c user.email='local-build@example.invalid' \
         merge --no-edit --no-ff --no-gpg-sign FETCH_HEAD; then
@@ -28,6 +29,8 @@ merge_upstream() {
     fi
     git -C "$target" merge-base --is-ancestor "$fork_head" HEAD
     git -C "$target" diff --check "$fork_head" HEAD
+    printf "UPSTREAM_MERGED_BRANCH=%s UPSTREAM_SHA=%s RESULT_SHA=%s\\n" \\
+        "$branch" "$upstream_head" "$(git -C "$target" rev-parse HEAD)"
 }
 
 git -c core.hooksPath=/dev/null clone --no-tags --single-branch --branch security/hardened \
@@ -41,6 +44,7 @@ echo "PLUGIN_SOURCE_REF=$plugin_ref"
 git -c core.hooksPath=/dev/null clone --no-tags --single-branch --branch "$plugin_ref" \
     https://github.com/dsywnwlnbmdzs/MoviePilot-Plugins.git "$work/plugin"
 merge_upstream "$work/mp" https://github.com/jxxghp/MoviePilot.git v3
+echo "PLUGIN_STABLE_SHA=$(git -C "$work/plugin" rev-parse HEAD)"
 merge_upstream "$work/plugin" https://github.com/odomu/MoviePilot-Plugins.git main
 
 # Read the release tag as data, not as executable Python code.
