@@ -142,6 +142,18 @@ class PluginReloadEventData(ExtensibleEventData):
     plugin_id: str = Field(description="重载的插件 ID")
 
 
+class StorageChangeEventData(ExtensibleEventData):
+    """
+    文件管理器变更通知，仅包含稳定存储引用和操作需要的路径与标识。
+    """
+
+    storage: str = Field(description="存储实例 ID")
+    provider: str = Field(description="存储提供方类型")
+    operation: str = Field(description="文件管理操作，rename 或 delete")
+    items: list[dict[str, str]] = Field(description="条目身份、源路径、类型和可选的新名称")
+    observations: dict[str, str] = Field(default_factory=dict, description="删除前插件产生的临时关联标识")
+
+
 class PluginActionEventData(ExtensibleEventData):
     """
     插件命令动作载荷；具体动作参数由目标插件扩展。

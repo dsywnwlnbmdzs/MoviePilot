@@ -117,6 +117,8 @@ class EventContract:
 
 
 _PAYLOAD_MODELS: dict[EventType | ChainEventType, type[BaseModel]] = {
+    EventType.StorageChanged: event_schemas.StorageChangeEventData,
+    ChainEventType.StorageDeleting: event_schemas.StorageChangeEventData,
     EventType.ConfigChanged: event_schemas.ConfigChangeEventData,
     EventType.PluginReload: event_schemas.PluginReloadEventData,
     EventType.PluginAction: event_schemas.PluginActionEventData,

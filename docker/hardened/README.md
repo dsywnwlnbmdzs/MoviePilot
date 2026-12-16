@@ -68,3 +68,9 @@ Local regression: 46 new mocked playback-core tests passed on the exact committe
 Logs: EMBY302=SOURCE_CACHE_HIT, CACHE_HIT, CLIENT_PATH_8097, CDN_HEAD_FINAL, CDN_HEAD_CLIENT_CHAIN, CDN_HEAD_SKIPPED_LIMITED, CDN_HEAD_FALLBACK, DIRECT_302; EMBY302_TIMING=PLAYBACKINFO_MS, RESOLVER_MS, CDN_HEAD_MS; EMBY302_CDN_HEAD_STATUS and EMBY302_RESOLVER_STATUS are numeric. Do not collect URLs, tokens, cookies, pickcodes or request headers in support logs.
 
 Offline external-player smoke fix: HTTPX AsyncClient constructs a next-request URL even with follow_redirects=False; opaque intent: and ddplay: schemes are not HTTP URLs. The test now invokes the real ASGI transport directly and verifies both 302 and the exact escaped Location for every external-player link. Playback/runtime code is unchanged. The new default plugin pin is 5133380c9645fa8da4ca42c16377c05ccc277d47. An existing candidate at the exact predecessor 773dcf8be4f87986e3f6119971b929e8a313a641 can be resumed without rebuilding via --resume-candidate --start: all original projection, image, dependency, revision and runtime checks remain; the legacy smoke source is patched in memory only when its SHA-256 matches the reviewed old file, and the corrected source hash must also match before execution. The candidate retains its true original plugin label; no relabeling or image mutation occurs. Local checks reproduced the HTTPX failure and passed 18 raw ASGI URI cases and 46 playback-core tests; the complete candidate smoke must still run on the host before promotion.
+
+### 文件管理与 STRM 联动
+
+在网盘订阅助手的「转存设置 → STRM 与元数据」开启「MP 文件管理改名、删除同步 STRM」并保存。默认关闭。需要同时更新 MP 和插件，启用分盘 STRM、生成及播放代理，并在 MP 与插件中连接同一 115 账号。若要通知 Emby，请启用媒体服务器刷新并选择对应服务。
+
+仅处理 MP 文件管理器中 115 媒体根目录下的条目。改名后在后台核对新路径、账号及文件标识。删除前需读取目标，删除大目录会增加等待时间。插件只移除已确认删除且两份索引、签名与路径均匹配的本地 STRM。清理腾空的非分类目录仍由「自动清理失效 STRM」控制。可在 MP 日志检索「文件管理」与「文件管理联动」，在插件扫描历史查看文件明细。进程重启不重放未完成事件，遇到跳过或冲突时请检查索引及本地文件。
