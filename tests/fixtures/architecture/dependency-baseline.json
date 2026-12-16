@@ -968,8 +968,8 @@
       "runtime_only": true
     }
   },
-  "edge_count": 11470,
-  "edge_sha256": "45b474c0c2e1b0ad37306c1c50003347067937ac1948794d072fb2943d21abf4",
+  "edge_count": 11472,
+  "edge_sha256": "5e9bee0afd0dca533ee4f38ea2656bb4f2c2b2ffb8d1a245931b3c0bff1faa12",
   "edges": [
     "app -> app.foundation",
     "app -> app.foundation.environment",
@@ -3410,7 +3410,9 @@
     "app.api.endpoints.storage -> app.foundation",
     "app.api.endpoints.storage -> app.foundation.text",
     "app.api.endpoints.storage -> app.runtime",
+    "app.api.endpoints.storage -> app.runtime.events",
     "app.api.endpoints.storage -> app.runtime.localization",
+    "app.api.endpoints.storage -> app.runtime.log",
     "app.api.endpoints.storage -> app.runtime.progress",
     "app.api.endpoints.storage -> app.schemas",
     "app.api.endpoints.storage -> app.schemas.common",

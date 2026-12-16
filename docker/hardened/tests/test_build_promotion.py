@@ -1,10 +1,9 @@
 import os
-from pathlib import Path
 import subprocess
+from pathlib import Path
 
 import pytest
-
-from test_local_update import init, git
+from test_local_update import git, init
 
 HERE = Path(__file__).resolve().parents[1]
 
@@ -13,13 +12,23 @@ HERE = Path(__file__).resolve().parents[1]
 def build(tmp_path):
     # Use real local Git trees, with only Docker commands simulated.
     plugin = init(tmp_path/'plugin', 'main', {
-        'package.v2.json': '{"CloudSubscribe":{"version":"1.7.14"}}',
-        'plugins.v2/cloudsubscribe/__init__.py': 'class CloudSubscribe:\n    plugin_version = "1.7.14"\n',
+        'package.v2.json': '{"CloudSubscribe":{"version":"1.7.21"}}',
+        'plugins.v2/cloudsubscribe/__init__.py': 'class CloudSubscribe:\n    plugin_version = "1.7.21"\n',
         'plugins.v2/cloudsubscribe/requirements.txt': 'numpy>=2\n',
+        'tests/test_cloud_routing.py': 'print("routing")',
+        'tests/test_unified_cloudsubscribe.py': 'print("unified")',
+        'tests/test_filemanager_sync.py': 'print("filemanager regression executed")',
         'frontend/cloudsubscribe/package.json': '{}\n',
     })
     mp = init(tmp_path/'mp', 'v3', {
         'version.py': "FRONTEND_VERSION = 'v3.3.3'\n",
+        **{path: (HERE.parents[1] / path).read_text() for path in (
+            "docker/hardened/tests/test_ai_policy.py",
+            "app/runtime/extensions/plugin/projection.py", "app/runtime/hardened.py",
+            "app/agent/llm/helper.py", "app/agent/llm/catalog.py", "app/agent/llm/provider.py",
+            "app/api/endpoints/storage.py", "app/runtime/event/contracts.py",
+            "app/schemas/event.py", "app/schemas/exports.py", "app/schemas/types.py",
+        )},
         'docker/Dockerfile': 'FROM scratch\n',
         'docker/hardened/build.sh': (HERE/'build.sh').read_text(),
         'docker/hardened/build_proxy.sh': (HERE/'build_proxy.sh').read_text(),
@@ -34,7 +43,8 @@ def build(tmp_path):
         'docker/hardened/lan_binding.py': (HERE/'lan_binding.py').read_text(),
         'docker/hardened/compose.yaml': 'services: {}\n',
     })
-    bin_dir=tmp_path/'bin'; bin_dir.mkdir()
+    bin_dir = tmp_path / 'bin'
+    bin_dir.mkdir()
     log=tmp_path/'docker.log'
     docker=bin_dir/'docker'
     docker.write_text('''#!/usr/bin/env python3
@@ -46,6 +56,12 @@ if args[0]=='compose' and 'ps' in args:
     print(args[-1]+'-fixture')
 if args[:2]==['image','inspect'] and '--format' in args and args[args.index('--format')+1]=='{{.Id}}':
     print('sha256:' + ('a' if args[-1]=='moviepilot-local:media' else 'b')*64)
+if 'inspect' in args and any('org.moviepilot.cloudsubscribe.revision' in a for a in args):
+    print(os.environ['MP_PLUGIN_COMMIT'])
+    sys.exit(0)
+if '1.7.21' in args and os.environ['MP_PLUGIN_COMMIT'] in args:
+    print("VERIFIED")
+    sys.exit(0)
 if args[0]=='inspect':
     print('running healthy')
 if args[0]=='compose' and 'exec' in args:
@@ -66,6 +82,13 @@ if args[0]=='run' and '-v' in args:
         p.mkdir(parents=True,exist_ok=True)
         (p/'remoteEntry.js').write_text('export default {};')
 if args[0]=='build' and 'moviepilot-local:media-candidate' in args:
+    import hashlib
+    inputs = [a for a in args if a.startswith("MP_AI_OVERLAY_SHA256=")][0].split("=")[1].split(":")
+    paths = ["app/runtime/hardened.py", "app/agent/llm/helper.py", "app/agent/llm/catalog.py",
+             "app/agent/llm/provider.py", "app/api/endpoints/storage.py", "app/runtime/event/contracts.py",
+             "app/schemas/event.py", "app/schemas/exports.py", "app/schemas/types.py"]
+    assert inputs == [hashlib.sha256((Path(args[-1]) / "ai-overlay" / path).read_bytes()).hexdigest()
+                      for path in paths]
     root=Path(args[-1])/'bundle/plugins.v2/cloudsubscribe'
     assert (root/'dist/assets/remoteEntry.js').read_text()=='export default {};'
     assert (root/'__init__.py').is_file()
@@ -91,6 +114,8 @@ def run(build,*args,fail=False):
 def test_candidate_build_never_promotes(build):
     r,calls=run(build)
     assert r.returncode==0,r.stderr
+    assert "filemanager regression executed" in r.stdout
+    assert "MP_FILEMANAGER_OVERLAY=VERIFIED" in r.stdout
     assert any('moviepilot-local:media-candidate' in x and x[0]=='build' for x in calls)
     assert not any(x[0] in ('tag','compose') for x in calls)
 
