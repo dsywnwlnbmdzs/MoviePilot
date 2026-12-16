@@ -68,13 +68,6 @@ select_existing_candidate() {
     base_revision="${base_inputs#v1:}"
     base_revision="${base_revision%%:*}"
     expected="v1:${base_revision}:${resources_commit}:${frontend_version}:${frontend_sha}:standard:local-media"
-    # One reviewed exception: these exact plugin revisions differ ONLY in
-    # the offline smoke test, not installed playback/runtime code. The old
-    # test is corrected in memory below after checking its exact SHA-256.
-    if [[ "$plugin_commit" = "5133380c9645fa8da4ca42c16377c05ccc277d47" && "$plugin" = "773dcf8be4f87986e3f6119971b929e8a313a641" ]]; then
-        plugin_commit="$plugin"
-        echo 'CANDIDATE_SMOKE_COMPATIBLE=YES'
-    fi
     if ! [[ "$revision" =~ ^[0-9a-f]{40}$ && "$base_revision" =~ ^[0-9a-f]{40}$ && "$plugin" = "$plugin_commit" && "$base_inputs" = "$expected" ]]; then
         echo 'Candidate source or dependency pins do not match; rebuild required.' >&2
         return 1
