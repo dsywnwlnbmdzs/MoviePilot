@@ -41,3 +41,28 @@ jobs:
 
       - name: Run hardened candidate regression tests
         run: uv run --locked --no-sync python -m pytest docker/hardened/tests -q
+
+  candidate-image:
+    name: Build and smoke-check candidate image (no deployment)
+    needs: hardened-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout stable branch
+        uses: actions/checkout@v7
+        with:
+          ref: security/hardened
+
+      - name: Verify Docker engine
+        run: docker info
+
+      - name: Build candidate and run offline image checks
+        run: bash docker/hardened/update.sh
+
+      - name: Confirm production was not started
+        run: |
+          if docker compose -f docker/hardened/compose.yaml ps --status running --services | grep -q .; then
+            echo "Unexpected running services on ephemeral candidate runner."
+            exit 1
+          fi
+          echo "CANDIDATE_ONLY_NO_DEPLOYMENT=YES"
