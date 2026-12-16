@@ -3,6 +3,7 @@
 """
 
 import asyncio
+import os
 import threading
 import uuid
 from collections.abc import Callable, Mapping, Sequence
@@ -151,8 +152,6 @@ from app.runtime.extensions.plugin.system import (
     configure_plugin_system,
     get_plugin_system,
 )
-from app.runtime.hardened import PLUGIN_ID, allowed_plugin
-from app.runtime.hardened import enabled as hardened_enabled
 from app.runtime.log import logger, normalize_log_expiry, set_plugin_instance_log_level
 from app.runtime.loop import main_loop_registry
 from app.runtime.resources import acquire_managed_resource
@@ -994,7 +993,9 @@ def _build_plugin_catalog(plugin_mapper: Callable[..., Any]) -> PluginCatalogSer
     )
 
 
-def _select_hardened_local_plugin(candidates: Sequence[Any]) -> Any | None:
+def _select_hardened_local_plugin(
+    candidates: Sequence[Any], allowed_plugin: Callable[[str], bool]
+) -> Any | None:
     """只接受唯一、身份获准且指向本地包的插件候选。"""
     matches = [
         candidate
@@ -1017,17 +1018,21 @@ async def sync_plugins(
     try:
         loop = main_loop_registry.require()
         plugin_manager = PluginManager()
+        hardened_mode = os.environ.get("MP_HARDENED", "") == "1"
+        if hardened_mode:
+            from app.runtime.hardened import PLUGIN_ID, allowed_plugin
+
         with plugin_manager.mutation("启动后同步插件"):
             await get_plugin_identity_migration().migrate()
             installed_plugins = get_configured_system_config().get(
                 SystemConfigKey.UserInstalledPlugins
             ) or []
-            if hardened_enabled():
+            if hardened_mode:
                 if any(not allowed_plugin(pid) for pid in installed_plugins):
                     logger.error("Hardened mode requires a reviewed plugin installation list.")
                     return False
                 candidate = _select_hardened_local_plugin(
-                    plugin_manager.get_local_repo_plugins()
+                    plugin_manager.get_local_repo_plugins(), allowed_plugin
                 )
                 if candidate is None:
                     logger.error("Hardened mode: approved local CloudSubscribe bundle missing or ambiguous.")
