@@ -73,7 +73,7 @@ MP_PLUGIN_VERSION="$(python3 - "$work/plugin/package.v2.json" <<'PY'
 import json, re, sys
 from pathlib import Path
 value = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))["CloudSubscribe"]["version"]
-if not isinstance(value, str) or not re.fullmatch(r"[0-9]+\\.[0-9]+\\.[0-9]+", value):
+if not isinstance(value, str) or not re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", value):
     raise SystemExit("Invalid CloudSubscribe version")
 print(value)
 PY
