@@ -271,3 +271,69 @@ def test_install_source_build_failure_gets_readable_reason(install_env, monkeypa
     assert not success
     assert message.startswith("依赖 tokenizers==0.23.2 需要从源码构建但构建失败")
     assert "Failed to build `tokenizers==0.23.2`" in message
+
+
+def test_dependency_file_normalization_is_shared_by_single_and_sequence_inputs(tmp_path):
+    """
+    同步与异步安装入口共享同一套 Path 规范化规则。
+    """
+    normalize = PluginRuntimeHealth._PluginRuntimeHealth__normalize_dependency_files
+    first = tmp_path / "one.txt"
+    second = tmp_path / "two.txt"
+
+    assert normalize(first) == (first,)
+    assert normalize([first, second]) == (first, second)
+    assert normalize((str(first), second)) == (first, second)
+
+
+def test_hardened_sync_install_only_verifies_preinstalled_dependencies(
+    tmp_path, monkeypatch
+):
+    """
+    加固镜像同步入口只核验镜像内预装依赖，不调用运行时安装器。
+    """
+    manifest = tmp_path / "requirements.txt"
+    manifest.write_text("demo>=1\\n", encoding="utf-8")
+    expected = (manifest,)
+    monkeypatch.setattr(health_module, "hardened_enabled", lambda: True)
+    verifier = Mock(return_value=(True, ""))
+    monkeypatch.setattr(health_module, "verify_preinstalled", verifier)
+    installer = Mock()
+    monkeypatch.setattr(
+        PluginRuntimeHealth,
+        "_PluginRuntimeHealth__install_packages_with_fallback_unhardened",
+        installer,
+    )
+
+    assert PluginRuntimeHealth.install_packages_with_fallback(manifest) == (True, "")
+    verifier.assert_called_once_with(expected)
+    installer.assert_not_called()
+
+
+def test_hardened_async_install_only_verifies_preinstalled_dependencies(
+    tmp_path, monkeypatch
+):
+    """
+    加固镜像异步入口在线程池核验预装依赖，不调用运行时安装器。
+    """
+    manifest = tmp_path / "requirements.txt"
+    manifest.write_text("demo>=1\\n", encoding="utf-8")
+    monkeypatch.setattr(health_module, "hardened_enabled", lambda: True)
+    verifier = Mock(return_value=(True, ""))
+    monkeypatch.setattr(health_module, "verify_preinstalled", verifier)
+    installer = AsyncMock()
+    monkeypatch.setattr(
+        PluginRuntimeHealth,
+        "_PluginRuntimeHealth__async_install_packages_with_fallback_unhardened",
+        installer,
+    )
+
+    result = asyncio.run(
+        PluginRuntimeHealth._PluginRuntimeHealth__async_install_packages_with_fallback(
+            [manifest]
+        )
+    )
+
+    assert result == (True, "")
+    verifier.assert_called_once_with((manifest,))
+    installer.assert_not_awaited()
