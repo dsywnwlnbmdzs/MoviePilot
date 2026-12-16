@@ -32,7 +32,13 @@ merge_upstream() {
 
 git -c core.hooksPath=/dev/null clone --no-tags --single-branch --branch security/hardened \
     https://github.com/dsywnwlnbmdzs/MoviePilot.git "$work/mp"
-git -c core.hooksPath=/dev/null clone --no-tags --single-branch --branch security/hardened \
+plugin_ref="${MP_PLUGIN_REF:-fix/cloudsubscribe-unified-1.7.20}"
+if ! git check-ref-format --branch "$plugin_ref" >/dev/null 2>&1; then
+    echo "Invalid MP_PLUGIN_REF." >&2
+    exit 2
+fi
+echo "PLUGIN_SOURCE_REF=$plugin_ref"
+git -c core.hooksPath=/dev/null clone --no-tags --single-branch --branch "$plugin_ref" \
     https://github.com/dsywnwlnbmdzs/MoviePilot-Plugins.git "$work/plugin"
 merge_upstream "$work/mp" https://github.com/jxxghp/MoviePilot.git v3
 merge_upstream "$work/plugin" https://github.com/odomu/MoviePilot-Plugins.git main
