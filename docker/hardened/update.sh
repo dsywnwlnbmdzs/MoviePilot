@@ -69,11 +69,20 @@ MP_FRONTEND_SHA256="$(curl --proto '=https' --fail --silent --show-error --max-t
 MP_RESOURCES_COMMIT="$(git ls-remote https://github.com/jxxghp/MoviePilot-Resources.git refs/heads/main | awk 'NR==1 {print $1}')"
 export MP_PLUGIN_REPO="$work/plugin"
 MP_PLUGIN_COMMIT="$(git -C "$work/plugin" rev-parse HEAD)"
+MP_PLUGIN_VERSION="$(python3 - "$work/plugin/package.v2.json" <<'PY'
+import json, re, sys
+from pathlib import Path
+value = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))["CloudSubscribe"]["version"]
+if not isinstance(value, str) or not re.fullmatch(r"[0-9]+\\.[0-9]+\\.[0-9]+", value):
+    raise SystemExit("Invalid CloudSubscribe version")
+print(value)
+PY
+)"
 if ! [[ "$MP_RESOURCES_COMMIT" =~ ^[0-9a-f]{40}$ && "$MP_PLUGIN_COMMIT" =~ ^[0-9a-f]{40}$ && "$MP_FRONTEND_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
     echo 'UPSTREAM_SOURCE_PINS=INVALID' >&2
     exit 1
 fi
-export MP_FRONTEND_VERSION MP_FRONTEND_SHA256 MP_RESOURCES_COMMIT MP_PLUGIN_COMMIT
+export MP_FRONTEND_VERSION MP_FRONTEND_SHA256 MP_RESOURCES_COMMIT MP_PLUGIN_COMMIT MP_PLUGIN_VERSION
 # Use the existing project's compose file, so the temporary checkout does not
 # change its project directory or relative .env lookup. No remote writes.
 export MP_DEPLOY_COMPOSE="$root/docker/hardened/compose.yaml"
