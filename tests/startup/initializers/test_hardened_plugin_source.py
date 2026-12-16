@@ -28,11 +28,9 @@ def test_select_hardened_local_plugin_requires_one_approved_local_candidate(
     monkeypatch: pytest.MonkeyPatch, candidates, expected: bool
 ) -> None:
     """只允许唯一且通过身份、仓库类型校验的本地插件候选。"""
-    monkeypatch.setattr(
-        plugins_initializer, "allowed_plugin", lambda plugin_id: plugin_id == "CloudSubscribe"
+    selected = plugins_initializer._select_hardened_local_plugin(
+        candidates, lambda plugin_id: plugin_id == "CloudSubscribe"
     )
-
-    selected = plugins_initializer._select_hardened_local_plugin(candidates)
 
     assert (selected is not None) is expected
     if expected:
