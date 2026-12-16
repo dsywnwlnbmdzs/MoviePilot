@@ -45,6 +45,20 @@ git -C "$root" diff --quiet HEAD -- || {
     exit 1
 }
 source "$root/docker/hardened/resume_candidate.sh"
+# Fail before browser download, frontend compilation or plugin dependency resolution
+# if the caller explicitly requires the existing base image.
+if $require_cached_base; then
+    existing_base="$(docker image inspect --format '{{index .Config.Labels "org.moviepilot.base.inputs"}}' moviepilot-local:base 2>/dev/null || true)"
+    base_revision="${existing_base#v1:}"
+    base_revision="${base_revision%%:*}"
+    if ! [[ "$base_revision" =~ ^[0-9a-f]{40}$ &&
+            "$existing_base" = "v1:${base_revision}:${resources_commit}:${frontend_version}:${frontend_sha}:standard:local-media" ]] ||
+            ! base_compatible "$base_revision" "$head"; then
+        echo 'CACHED_BASE_PREFLIGHT=INCOMPATIBLE (no rebuild attempted)' >&2
+        exit 1
+    fi
+    echo 'CACHED_BASE_PREFLIGHT=OK'
+fi
 if $resume_candidate; then
     select_existing_candidate
 else
