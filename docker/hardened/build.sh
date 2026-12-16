@@ -25,8 +25,8 @@ fi
 export DOCKER_BUILDKIT=1 GIT_TERMINAL_PROMPT=0
 root="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 head="$(git -C "$root" rev-parse HEAD)"
-plugin_commit="${MP_PLUGIN_COMMIT:-7b61c0b188492278fb6fc3b2880704092487159d}"
-plugin_version="${MP_PLUGIN_VERSION:-1.7.21}"
+plugin_commit="${MP_PLUGIN_COMMIT:-9907a7d105ccc8f775e2929ccd08729e3598646e}"
+plugin_version="${MP_PLUGIN_VERSION:-1.7.22}"
 resources_commit="${MP_RESOURCES_COMMIT:-f70966208477f0850a901c775747df3327ace7b8}"
 frontend_sha="${MP_FRONTEND_SHA256:-88bd86659cde3a97e2f0764e67abcfbdff1f0cbee2dc36432e7f7af0d2496181}"
 frontend_version="${MP_FRONTEND_VERSION:-v3.3.3}"
@@ -101,10 +101,10 @@ if [ -f "$work/plugin/tests/test_hardened_smart_strm.py" ]; then
     PYTHONDONTWRITEBYTECODE=1 python3 "$work/plugin/tests/test_hardened_native_strm_origin.py"
     echo "STRM_NAMING_REGRESSION=OK"
 fi
-if [[ "$plugin_version" = "1.7.20" || "$plugin_version" = "1.7.21" ]]; then
+if [[ "$plugin_version" = "1.7.20" || "$plugin_version" = "1.7.21" || "$plugin_version" = "1.7.22" ]]; then
     PYTHONDONTWRITEBYTECODE=1 python3 "$work/plugin/tests/test_cloud_routing.py"
     PYTHONDONTWRITEBYTECODE=1 python3 "$work/plugin/tests/test_unified_cloudsubscribe.py"
-    if [ "$plugin_version" = "1.7.21" ]; then
+    if [[ "$plugin_version" = "1.7.21" || "$plugin_version" = "1.7.22" ]]; then
         PYTHONDONTWRITEBYTECODE=1 python3 "$work/plugin/tests/test_filemanager_sync.py"
     fi
 fi
