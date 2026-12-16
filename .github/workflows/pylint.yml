@@ -8,7 +8,6 @@ on:
   push:
     branches:
       - v3
-      - security/hardened
   workflow_dispatch:
 
 permissions:
