@@ -266,6 +266,8 @@ class EventType(Enum):
     PluginReload = "plugin.reload"
     # 触发插件动作
     PluginAction = "plugin.action"
+    # 文件管理器一次操作中已成功变更的远端条目
+    StorageChanged = "storage.changed"
     # 插件触发事件
     PluginTriggered = "plugin.triggered"
     # 执行命令
@@ -330,6 +332,7 @@ class EventType(Enum):
 EVENT_TYPE_NAMES = {
     EventType.PluginReload: "插件重载",
     EventType.PluginAction: "触发插件动作",
+    EventType.StorageChanged: "远端文件或目录变更",
     EventType.PluginTriggered: "触发插件事件",
     EventType.CommandExcute: "执行命令",
     EventType.SiteDeleted: "站点已删除",
@@ -408,6 +411,8 @@ class ChainEventType(Enum):
     RecommendSource = "recommend.source"
     # 工作流执行
     WorkflowExecution = "workflow.execution"
+    # 文件管理器删除远端对象前的只读检查
+    StorageDeleting = "storage.deleting"
     # 存储操作选择
     StorageOperSelection = "storage.operation"
     # Agent LLM 供应商选择
