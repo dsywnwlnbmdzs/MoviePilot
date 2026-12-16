@@ -144,7 +144,7 @@ try:
               if isinstance(node, ast.Assign) and any(
                   isinstance(target, ast.Name) and target.id == "plugin_version" for target in node.targets)]
     require(values == [expected_version])
-    if expected_version in {"1.7.20", "1.7.21", "1.7.22"}:
+    if expected_version in {"1.7.20", "1.7.21", "1.7.22", "1.7.23", "1.7.24"}:
         require(not markers)
         if mode == "running":
             require(os.getenv("CS_SCOPED_STRM") == "1")
