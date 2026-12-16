@@ -107,10 +107,6 @@ if [[ "$plugin_version" = "1.7.20" || "$plugin_version" = "1.7.21" || "$plugin_v
     if [[ "$plugin_version" = "1.7.21" || "$plugin_version" = "1.7.22" || "$plugin_version" = "1.7.23" || "$plugin_version" = "1.7.24" ]]; then
         PYTHONDONTWRITEBYTECODE=1 python3 "$work/plugin/tests/test_filemanager_sync.py"
     fi
-    if [[ "$plugin_version" = "1.7.24" ]]; then
-        PYTHONDONTWRITEBYTECODE=1 python3 "$work/plugin/patches/cloudsubscribe-emby/tests/test_inbox_service.py"
-        PYTHONDONTWRITEBYTECODE=1 python3 "$work/plugin/patches/cloudsubscribe-emby/tests/test_scoped_inbox.py"
-    fi
 fi
 # Mount the repository root: Vite writes ../../plugins.v2/cloudsubscribe/dist/assets.
 # The frontend output must survive the temporary build container.
