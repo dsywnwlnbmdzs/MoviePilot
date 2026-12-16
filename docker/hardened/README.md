@@ -67,7 +67,13 @@ Local regression: 46 new mocked playback-core tests passed on the exact committe
 
 Logs: EMBY302=SOURCE_CACHE_HIT, CACHE_HIT, CLIENT_PATH_8097, CDN_HEAD_FINAL, CDN_HEAD_CLIENT_CHAIN, CDN_HEAD_SKIPPED_LIMITED, CDN_HEAD_FALLBACK, DIRECT_302; EMBY302_TIMING=PLAYBACKINFO_MS, RESOLVER_MS, CDN_HEAD_MS; EMBY302_CDN_HEAD_STATUS and EMBY302_RESOLVER_STATUS are numeric. Do not collect URLs, tokens, cookies, pickcodes or request headers in support logs.
 
-Offline external-player smoke fix: HTTPX AsyncClient constructs a next-request URL even with follow_redirects=False; opaque intent: and ddplay: schemes are not HTTP URLs. The test now invokes the real ASGI transport directly and verifies both 302 and the exact escaped Location for every external-player link. Playback/runtime code is unchanged. The new default plugin pin is 5133380c9645fa8da4ca42c16377c05ccc277d47. An existing candidate at the exact predecessor 773dcf8be4f87986e3f6119971b929e8a313a641 can be resumed without rebuilding via --resume-candidate --start: all original projection, image, dependency, revision and runtime checks remain; the legacy smoke source is patched in memory only when its SHA-256 matches the reviewed old file, and the corrected source hash must also match before execution. The candidate retains its true original plugin label; no relabeling or image mutation occurs. Local checks reproduced the HTTPX failure and passed 18 raw ASGI URI cases and 46 playback-core tests; the complete candidate smoke must still run on the host before promotion.
+### 低磁盘空间构建与严格缓存复用
+
+本项目使用 Linux/amd64 基础镜像 + 经过 SHA256 校验的运行时代码覆盖层。基础镜像缓存的源提交可以早于当前 MP 提交，但只有当所有变化均属于已审核的 20 个运行时覆盖模块、测试/文档及构建辅助文件时才允许复用；其他运行时或依赖变化一律拒绝。覆盖层包含 Hardened 插件隔离、AI、文件管理、事件与启动模块，不依赖旧版运行时代码。
+
+运行 `build.sh --require-cached-base` 时，首先检查基础镜像兼容性；不兼容会输出 `CACHED_BASE_PREFLIGHT=INCOMPATIBLE` 并在下载浏览器、构建前端或启动 Docker build 之前退出，不会清理现有镜像或启动服务。兼容则输出 `CACHED_BASE_PREFLIGHT=OK`，随后只构建候选覆盖层。
+
+`--resume-candidate` 只用于 MP 提交、插件 SHA、依赖与覆盖层全部匹配的现有候选镜像；旧 1.7.23 候选不能冒充 1.7.24。不要用 `--start` 部署尚未通过离线回归和实际播放器验收的候选。当前默认插件锁定 1.7.24 / `e28303dec2a558f9857df178404d5436449dffe9`。
 
 ### 文件管理与 STRM 联动
 
