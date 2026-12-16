@@ -1,0 +1,43 @@
+name: Hardened Candidate Tests
+
+on:
+  push:
+    branches:
+      - security/hardened
+    paths:
+      - "docker/hardened/**"
+      - ".github/workflows/hardened-candidate-tests.yml"
+      - "pyproject.toml"
+      - "uv.lock"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hardened-candidate-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  hardened-tests:
+    name: Hardened offline regression suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout exact candidate commit
+        uses: actions/checkout@v7
+
+      - name: Set up Python and uv
+        uses: astral-sh/setup-uv@v10.0.1
+        with:
+          python-version: "3.14"
+          enable-cache: true
+          cache-dependency-glob: |
+            pyproject.toml
+            uv.lock
+
+      - name: Install locked project and test dependencies
+        run: uv sync --locked
+
+      - name: Run hardened candidate regression tests
+        run: uv run --locked --no-sync python -m pytest docker/hardened/tests -q
