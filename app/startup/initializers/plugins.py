@@ -993,6 +993,19 @@ def _build_plugin_catalog(plugin_mapper: Callable[..., Any]) -> PluginCatalogSer
     )
 
 
+def _select_hardened_local_plugin(candidates: Sequence[Any]) -> Any | None:
+    """只接受唯一、身份获准且指向本地包的插件候选。"""
+    matches = [
+        candidate
+        for candidate in candidates
+        if isinstance(candidate.id, str)
+        and allowed_plugin(candidate.id)
+        and isinstance(candidate.repo_url, str)
+        and candidate.repo_url.startswith("local://")
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
 async def sync_plugins(
     startup_token: PluginStartupLease | None = None,
 ) -> bool:
@@ -1012,21 +1025,13 @@ async def sync_plugins(
                 if any(not allowed_plugin(pid) for pid in installed_plugins):
                     logger.error("Hardened mode requires a reviewed plugin installation list.")
                     return False
-                candidates = [
-                    p for p in plugin_manager.get_local_repo_plugins()
-                    if isinstance(p.id, str)
-                    and allowed_plugin(p.id)
-                    and isinstance(p.repo_url, str)
-                    and p.repo_url.startswith("local://")
-                ]
-                if len(candidates) != 1:
+                candidate = _select_hardened_local_plugin(
+                    plugin_manager.get_local_repo_plugins()
+                )
+                if candidate is None:
                     logger.error("Hardened mode: approved local CloudSubscribe bundle missing or ambiguous.")
                     return False
-                candidate = candidates[0]
                 candidate_repo_url = candidate.repo_url
-                if not isinstance(candidate_repo_url, str):
-                    logger.error("Hardened mode: approved local CloudSubscribe source is invalid.")
-                    return False
                 ok, _ = await _run_plugin_install_async(
                     get_plugin_install_service(),
                     plugin_id=PLUGIN_ID, repo_url=candidate_repo_url,
