@@ -837,26 +837,32 @@ class PluginRuntimeHealth:
         return cls.__free_threaded_preflight_verdict(failures)
 
     @classmethod
-    def install_packages_with_fallback(cls,
-                                       dependency_files: Path | Sequence[Path],
-                                       find_links_dirs: Optional[List[Path]] = None) -> Tuple[bool, str]:
-        """
-        使用自动降级策略安装依赖，并确保新安装的包可被动态导入
-
-        :param dependency_files: 一个或多个插件依赖清单路径
-        :param find_links_dirs: 额外的本地 wheels 目录列表
-        :return: (是否成功, 错误信息)
-        """
-        resolved_dependency_files: tuple[Path, ...]
-        if isinstance(dependency_files, Path):
-            resolved_dependency_files = (dependency_files,)
-        else:
-            resolved_dependency_files = tuple(Path(item) for item in dependency_files)
+    def install_packages_with_fallback(
+        cls,
+        dependency_files: Path | Sequence[Path],
+        find_links_dirs: Optional[List[Path]] = None,
+    ) -> Tuple[bool, str]:
+        """安装插件依赖；加固镜像只验证预装依赖，不在运行时写入环境。"""
+        resolved_dependency_files = (
+            (dependency_files,)
+            if isinstance(dependency_files, Path)
+            else tuple(Path(item) for item in dependency_files)
+        )
         if not resolved_dependency_files:
             return False, "没有传入插件依赖清单"
         if hardened_enabled():
             return verify_preinstalled(resolved_dependency_files)
+        return cls.__install_packages_with_fallback_unhardened(
+            resolved_dependency_files, find_links_dirs
+        )
 
+    @classmethod
+    def __install_packages_with_fallback_unhardened(
+        cls,
+        resolved_dependency_files: tuple[Path, ...],
+        find_links_dirs: Optional[List[Path]],
+    ) -> Tuple[bool, str]:
+        """执行普通镜像的依赖预检、安装与运行环境恢复。"""
         candidate_dirs = []
         for dependency_file in resolved_dependency_files:
             wheels_dir = dependency_file.parent / "wheels"
@@ -1083,23 +1089,33 @@ class PluginRuntimeHealth:
 
     @classmethod
     async def __async_install_packages_with_fallback(
-            cls,
-            dependency_files: Path | Sequence[Path],
-            find_links_dirs: Optional[List[Path]] = None,
+        cls,
+        dependency_files: Path | Sequence[Path],
+        find_links_dirs: Optional[List[Path]] = None,
     ) -> Tuple[bool, str]:
-        """
-        异步安装插件依赖，并让取消能够终止 uv 子进程。
-        """
-        resolved_dependency_files: tuple[Path, ...]
-        if isinstance(dependency_files, Path):
-            resolved_dependency_files = (dependency_files,)
-        else:
-            resolved_dependency_files = tuple(Path(item) for item in dependency_files)
+        """异步安装插件依赖；加固镜像只验证预装依赖。"""
+        resolved_dependency_files = (
+            (dependency_files,)
+            if isinstance(dependency_files, Path)
+            else tuple(Path(item) for item in dependency_files)
+        )
         if not resolved_dependency_files:
             return False, "没有传入插件依赖清单"
         if hardened_enabled():
-            return await asyncio.to_thread(verify_preinstalled, resolved_dependency_files)
+            return await asyncio.to_thread(
+                verify_preinstalled, resolved_dependency_files
+            )
+        return await cls.__async_install_packages_with_fallback_unhardened(
+            resolved_dependency_files, find_links_dirs
+        )
 
+    @classmethod
+    async def __async_install_packages_with_fallback_unhardened(
+        cls,
+        resolved_dependency_files: tuple[Path, ...],
+        find_links_dirs: Optional[List[Path]],
+    ) -> Tuple[bool, str]:
+        """执行普通镜像的异步依赖预检、安装与运行环境恢复。"""
         candidate_dirs = []
         for dependency_file in resolved_dependency_files:
             wheels_dir = dependency_file.parent / "wheels"
