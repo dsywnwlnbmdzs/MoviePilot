@@ -33,7 +33,6 @@ from app.adapters.system.package import (
     find_uv,
 )
 from app.adapters.system.plugin.manifest import load_dependency_file
-from app.adapters.system.plugin.preinstalled import verify_preinstalled
 from app.foundation.environment import is_free_threaded_runtime
 from app.runtime.dependencies.profile import (
     iter_runtime_profile_requirement_strings,
@@ -845,6 +844,15 @@ class PluginRuntimeHealth:
             return (dependency_files,)
         return tuple(Path(item) for item in dependency_files)
 
+    @staticmethod
+    def __verify_preinstalled_dependencies(
+        dependency_files: Sequence[Path],
+    ) -> Tuple[bool, str]:
+        """按需加载不可变依赖核验器，避免增加普通启动导入成本。"""
+        from app.adapters.system.plugin.preinstalled import verify_preinstalled
+
+        return verify_preinstalled(dependency_files)
+
     @classmethod
     def install_packages_with_fallback(
         cls,
@@ -858,7 +866,7 @@ class PluginRuntimeHealth:
         if not resolved_dependency_files:
             return False, "没有传入插件依赖清单"
         if hardened_enabled():
-            return verify_preinstalled(resolved_dependency_files)
+            return cls.__verify_preinstalled_dependencies(resolved_dependency_files)
         return cls.__install_packages_with_fallback_unhardened(
             resolved_dependency_files, find_links_dirs
         )
@@ -1123,7 +1131,7 @@ class PluginRuntimeHealth:
             return False, "没有传入插件依赖清单"
         if hardened_enabled():
             return await _await_thread_operation(
-                verify_preinstalled, resolved_dependency_files
+                cls.__verify_preinstalled_dependencies, resolved_dependency_files
             )
         return await cls.__async_install_packages_with_fallback_unhardened(
             resolved_dependency_files, find_links_dirs
