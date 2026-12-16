@@ -1,0 +1,50 @@
+name: Ruff Import Fix Preview
+
+on:
+  push:
+    branches:
+      - security/hardened
+    paths:
+      - ".github/workflows/ruff-fix-preview.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout exact commit
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Set up Python and uv
+        uses: astral-sh/setup-uv@v10.0.1
+        with:
+          python-version: "3.14"
+          enable-cache: true
+          cache-dependency-glob: |
+            pyproject.toml
+            uv.lock
+
+      - name: Install locked dependencies
+        run: uv sync --locked
+
+      - name: Preview safe import sorting fixes
+        run: |
+          uv run --locked --no-sync ruff check --select I --fix app tests scripts
+          git diff --binary -- app tests scripts > /tmp/ruff-fixes.patch
+          git diff --stat -- app tests scripts
+          test -s /tmp/ruff-fixes.patch
+          echo "RUFF_FIX_PATCH_READY=YES"
+
+      - name: Upload proposed patch
+        uses: actions/upload-artifact@v7
+        with:
+          name: ruff-import-fixes
+          path: /tmp/ruff-fixes.patch
+          if-no-files-found: error
+          retention-days: 3
