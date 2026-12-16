@@ -6,6 +6,10 @@ on:
       - security/hardened
     paths:
       - "docker/hardened/**"
+      - "docker/Dockerfile"
+      - "docker/system-baseline"
+      - "app/**"
+      - "tests/contracts/**"
       - ".github/workflows/hardened-candidate-tests.yml"
       - "pyproject.toml"
       - "uv.lock"
