@@ -28,7 +28,8 @@ def setup(tmp_path, monkeypatch):
             return {"moviepilot": "a"*12, "emby": "b"*12}[args[-1]] if args[-1] in model["existing"] else ""
         if "inspect" in args:
             name = "moviepilot" if args[-1] == "a"*12 else "emby"
-            return json.dumps({f"{port}/tcp": [{"HostIp": model["existing"][name], "HostPort": str(port)}] for port in binding.PORTS[name]})
+            ports = (3000, 9527) if name == "moviepilot" and model.get("legacy") else binding.PORTS[name]
+            return json.dumps({f"{port}/tcp": [{"HostIp": model["existing"][name], "HostPort": str(port)}] for port in ports})
         raise AssertionError(args)
 
     monkeypatch.setattr(binding, "command", command)
@@ -109,3 +110,11 @@ def test_saved_symlink_not_followed_or_overwritten(setup, monkeypatch):
     with pytest.raises(OSError):
         binding.choose(compose, state)
     assert other.read_text() == "keep"
+
+
+def test_migrate_native_only_9527_binding_without_public_exposure(setup):
+    compose, state, model = setup
+    model["existing"] = {"moviepilot": "10.0.0.5", "emby": "10.0.0.5"}
+    model["legacy"] = True
+    assert binding.choose(compose, state) == ("10.0.0.5", "EXISTING")
+    assert binding.PORTS["moviepilot"] == (3000, 8097)
