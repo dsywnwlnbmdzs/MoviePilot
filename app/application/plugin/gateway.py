@@ -130,6 +130,9 @@ class PluginInstallGateway:
         startup_token: PluginStartupLease | None = None,
         local_sync: bool = False,
     ) -> PluginInstallResult:
+        from app.runtime.hardened import BUNDLE_ROOT, allowed_plugin
+        from app.runtime.hardened import enabled as hardened_enabled
+
         """
         读取冻结库存并执行一次不能绕过来源身份的插件写入。
 
