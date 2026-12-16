@@ -1652,8 +1652,8 @@ class LLMHelper:
         normalized_thinking_level = cls._resolve_thinking_level(
             thinking_level=thinking_level,
         )
-        from app.runtime.hardened import (enabled as hardened_enabled, validate_responses,
-                                          validate_chatgpt_runtime)
+        from app.runtime.hardened import enabled as hardened_enabled
+        from app.runtime.hardened import validate_chatgpt_runtime, validate_responses
         if hardened_enabled():
             if provider_name == "chatgpt":
                 if not isinstance(model_name, str) or not model_name.strip():

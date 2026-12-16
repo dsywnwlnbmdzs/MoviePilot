@@ -1,6 +1,7 @@
 """Offline tests with synthetic endpoints and keys."""
 import pytest
-from app.runtime.hardened import allowed_plugin, enabled, LOCKED, matches_locked, validate_responses
+
+from app.runtime.hardened import LOCKED, allowed_plugin, enabled, matches_locked, validate_responses
 
 
 def test_opt_in(monkeypatch):

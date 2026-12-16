@@ -7,7 +7,9 @@ from __future__ import annotations
 import importlib
 from collections.abc import Callable
 from typing import Any
-from app.runtime.hardened import LOCKED, enabled as hardened_enabled, matches_locked
+
+from app.runtime.hardened import LOCKED, matches_locked
+from app.runtime.hardened import enabled as hardened_enabled
 
 RuntimeSettingProvider = Callable[[str], Any]
 RuntimeSettingUpdater = Callable[[str, Any], tuple[Any, str]]

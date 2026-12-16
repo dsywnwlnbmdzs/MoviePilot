@@ -14,6 +14,7 @@ from typing import Any, Callable, Optional
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
+from app.adapters.system import rust as rust_accel
 from app.domain import metainfo as metainfo_module
 from app.domain.meta.metaanime import MetaAnime
 from app.domain.meta.metabase import MetaInfoSnapshot
@@ -24,10 +25,8 @@ from app.domain.meta.runtime import (
     get_metainfo_accelerator,
 )
 from app.domain.metainfo import MetaInfo, MetaInfoPath
-from app.adapters.system import rust as rust_accel
 from app.runtime.settings import get_runtime_setting
 from tests.fixtures.recognition.titles import meta_cases
-
 
 BenchmarkInput = tuple[str, str, Optional[str]]
 ResultProjector = Callable[[Any], dict[str, Any]]

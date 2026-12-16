@@ -48,13 +48,14 @@ from app.foundation.environment import (
     is_frozen,
 )
 from app.foundation.url import UrlUtils
+from app.runtime.hardened import LOCKED, matches_locked
+from app.runtime.hardened import enabled as hardened_enabled
 from app.runtime.log import (
     LogConfigModel,
     configure_log_settings,
     log_settings,
     logger,
 )
-from app.runtime.hardened import LOCKED, enabled as hardened_enabled, matches_locked
 from app.runtime.loop import MainLoopRegistry, main_loop_registry
 from app.runtime.stop import runtime_stop_state
 from app.runtime.version import get_app_version

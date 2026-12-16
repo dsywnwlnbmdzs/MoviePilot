@@ -10,12 +10,12 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional
 from urllib.parse import urlencode
 
+from app.runtime import hardened
 from app.runtime.extensions.plugin.contracts import (
     PluginDashboardError,
     PluginNotFoundError,
     supports_plugin_hook,
 )
-from app.runtime import hardened
 from app.runtime.log import logger as default_logger
 from app.runtime.log import wrap_for_plugin_instance
 from app.schemas.plugin import PluginDashboard

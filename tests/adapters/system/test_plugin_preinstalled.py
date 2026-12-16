@@ -1,7 +1,6 @@
 """Tests for immutable, preinstalled plugin dependency verification."""
 from __future__ import annotations
 
-from pathlib import Path
 from types import SimpleNamespace
 
 from packaging.requirements import Requirement

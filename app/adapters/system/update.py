@@ -26,9 +26,10 @@ from app.foundation.singleton import SingletonClass
 from app.foundation.url import UrlUtils
 from app.foundation.version import compare_version
 from app.runtime.dependencies.profile import runtime_sync_arguments
+from app.runtime.hardened import BLOCKED_UPDATE
+from app.runtime.hardened import enabled as hardened_enabled
 from app.runtime.log import logger
 from app.runtime.settings import get_runtime_setting
-from app.runtime.hardened import BLOCKED_UPDATE, enabled as hardened_enabled
 from app.runtime.thread import ThreadHelper
 from app.runtime.version import get_app_version
 from app.schemas.system import SystemUpdateStatus, SystemUpdateTarget, SystemUpdateType

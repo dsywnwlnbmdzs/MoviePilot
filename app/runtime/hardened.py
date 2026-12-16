@@ -1,9 +1,10 @@
 """Opt-in local media deployment policy, not a network sandbox."""
 from __future__ import annotations
+
 import os
 from collections.abc import Mapping
-from typing import Any
 from types import MappingProxyType
+from typing import Any
 from urllib.parse import urlsplit
 
 BUNDLE_ROOT = "/opt/moviepilot-plugins"

@@ -22,8 +22,9 @@ from app.runtime.extensions.plugin.gil import (
     attribute_gil_fallback,
     ignore_gil_fallback,
 )
+from app.runtime.hardened import allowed_plugin
+from app.runtime.hardened import enabled as hardened_enabled
 from app.runtime.settings import get_runtime_setting
-from app.runtime.hardened import allowed_plugin, enabled as hardened_enabled
 from app.schemas.plugin import PluginInstance, PluginRuntimeStatus
 
 PluginImportPreparer = Callable[..., None]

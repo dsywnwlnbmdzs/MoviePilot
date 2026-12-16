@@ -989,7 +989,8 @@ class _ProviderCatalog:
         """
         返回前端可渲染的 provider 目录。
         """
-        from app.runtime.hardened import ALLOWED_LLM_PROVIDERS, enabled as hardened_enabled
+        from app.runtime.hardened import ALLOWED_LLM_PROVIDERS
+        from app.runtime.hardened import enabled as hardened_enabled
         return [
             self._serialize_provider(spec) for spec in sorted(self._provider_specs(), key=lambda item: item.sort_order)
             if not hardened_enabled() or spec.id in ALLOWED_LLM_PROVIDERS

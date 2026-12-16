@@ -33,6 +33,7 @@ from app.adapters.system.package import (
     find_uv,
 )
 from app.adapters.system.plugin.manifest import load_dependency_file
+from app.adapters.system.plugin.preinstalled import verify_preinstalled
 from app.foundation.environment import is_free_threaded_runtime
 from app.runtime.dependencies.profile import (
     iter_runtime_profile_requirement_strings,
@@ -43,10 +44,9 @@ from app.runtime.execution import await_task_to_terminal
 from app.runtime.execution import (
     run_in_threadpool_to_completion as _await_thread_operation,
 )
+from app.runtime.hardened import enabled as hardened_enabled
 from app.runtime.log import logger
 from app.runtime.settings import get_runtime_setting
-from app.runtime.hardened import enabled as hardened_enabled
-from app.adapters.system.plugin.preinstalled import verify_preinstalled
 
 
 class _RecoveryState(Enum):

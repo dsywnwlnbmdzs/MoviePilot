@@ -72,8 +72,8 @@ from app.runtime.extensions.service import (
     configure_service_config_reader,
     reset_service_config_reader,
 )
-from app.runtime.log import logger
 from app.runtime.hardened import enabled as hardened_enabled
+from app.runtime.log import logger
 from app.runtime.settings import (
     get_runtime_setting,
 )

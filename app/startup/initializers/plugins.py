@@ -151,11 +151,12 @@ from app.runtime.extensions.plugin.system import (
     configure_plugin_system,
     get_plugin_system,
 )
+from app.runtime.hardened import PLUGIN_ID, allowed_plugin
+from app.runtime.hardened import enabled as hardened_enabled
 from app.runtime.log import logger, normalize_log_expiry, set_plugin_instance_log_level
 from app.runtime.loop import main_loop_registry
 from app.runtime.resources import acquire_managed_resource
 from app.runtime.settings import get_runtime_setting
-from app.runtime.hardened import PLUGIN_ID, allowed_plugin, enabled as hardened_enabled
 from app.schemas.exception import PluginMutationRejectedError
 from app.schemas.plugin import PluginInstance, PluginRuntimeStatus
 from app.schemas.types import SystemConfigKey

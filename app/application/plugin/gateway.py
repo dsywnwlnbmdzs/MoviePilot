@@ -31,7 +31,8 @@ from app.application.plugin.source import (
     select_plugin_candidate,
 )
 from app.domain.plugin import PLUGIN_SYSTEM_VERSION_FIELD, parse_local_plugin_path
-from app.runtime.hardened import BUNDLE_ROOT, allowed_plugin, enabled as hardened_enabled
+from app.runtime.hardened import BUNDLE_ROOT, allowed_plugin
+from app.runtime.hardened import enabled as hardened_enabled
 from app.schemas.exception import PluginMutationRejectedError
 
 InventoryProvider = Callable[[bool], Awaitable[CandidateInventory]]

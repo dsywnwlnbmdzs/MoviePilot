@@ -211,7 +211,8 @@ class LLMProviderManager(
         """
         normalized = action.value if isinstance(action, LlmProviderAction) else str(action)
         try:
-            from app.runtime.hardened import ALLOWED_LLM_PROVIDERS, enabled as hardened_enabled
+            from app.runtime.hardened import ALLOWED_LLM_PROVIDERS
+            from app.runtime.hardened import enabled as hardened_enabled
             if (hardened_enabled() and provider and provider not in ALLOWED_LLM_PROVIDERS
                     and normalized in {LlmProviderAction.START_AUTH.value, LlmProviderAction.LIST_MODELS.value,
                                        LlmProviderAction.TEST.value}):

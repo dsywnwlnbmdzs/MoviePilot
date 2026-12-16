@@ -37,11 +37,11 @@ from app.domain.context import MediaInfo, MusicInfo
 from app.domain.media import normalize_music_type
 from app.domain.meta.metabase import MetaBase
 from app.runtime.cache import cached
+from app.runtime.hardened import enabled as hardened_enabled
 from app.runtime.log import logger
 from app.runtime.loop import main_loop_registry
 from app.runtime.observability import observe_compat_facade
 from app.runtime.settings import get_runtime_setting
-from app.runtime.hardened import enabled as hardened_enabled
 from app.runtime.tasks import get_task_registry
 from app.runtime.version import get_app_version, get_frontend_version
 from app.schemas.media import resolve_media_identity
