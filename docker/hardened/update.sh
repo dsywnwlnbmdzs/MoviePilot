@@ -29,8 +29,7 @@ merge_upstream() {
     fi
     git -C "$target" merge-base --is-ancestor "$fork_head" HEAD
     git -C "$target" diff --check "$fork_head" HEAD
-    printf 'UPSTREAM_MERGED_BRANCH=%s UPSTREAM_SHA=%s RESULT_SHA=%s\n' \\
-        "$branch" "$upstream_head" "$(git -C "$target" rev-parse HEAD)"
+    printf 'UPSTREAM_MERGED_BRANCH=%s UPSTREAM_SHA=%s RESULT_SHA=%s\n' "$branch" "$upstream_head" "$(git -C "$target" rev-parse HEAD)"
 }
 
 git -c core.hooksPath=/dev/null clone --no-tags --single-branch --branch security/hardened \
