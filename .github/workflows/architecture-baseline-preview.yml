@@ -68,3 +68,11 @@ jobs:
           echo "BASELINE_PREVIEW_ONLY=YES"
           git diff --stat
           git status --short
+
+      - name: Upload proposed dependency snapshot
+        uses: actions/upload-artifact@v7
+        with:
+          name: proposed-dependency-baseline
+          path: tests/fixtures/architecture/dependency-baseline.json
+          if-no-files-found: error
+          retention-days: 3
