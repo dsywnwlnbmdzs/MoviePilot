@@ -298,7 +298,7 @@ def test_hardened_sync_install_only_verifies_preinstalled_dependencies(
     expected = (manifest,)
     monkeypatch.setattr(health_module, "hardened_enabled", lambda: True)
     verifier = Mock(return_value=(True, ""))
-    monkeypatch.setattr(health_module, "verify_preinstalled", verifier)
+    monkeypatch.setattr(\n        "app.adapters.system.plugin.preinstalled.verify_preinstalled", verifier\n    )
     installer = Mock()
     monkeypatch.setattr(
         PluginRuntimeHealth,
@@ -321,7 +321,7 @@ def test_hardened_async_install_only_verifies_preinstalled_dependencies(
     manifest.write_text("demo>=1\\n", encoding="utf-8")
     monkeypatch.setattr(health_module, "hardened_enabled", lambda: True)
     verifier = Mock(return_value=(True, ""))
-    monkeypatch.setattr(health_module, "verify_preinstalled", verifier)
+    monkeypatch.setattr(\n        "app.adapters.system.plugin.preinstalled.verify_preinstalled", verifier\n    )
     installer = AsyncMock()
     monkeypatch.setattr(
         PluginRuntimeHealth,
