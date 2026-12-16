@@ -1210,34 +1210,34 @@ return cls.__exhausted_install_result(last_error)
         constraints_file: Optional[Path],
     ) -> Tuple[bool, str]:
         """异步执行安装策略，并复核每次依赖写入后的主程序环境。"""
-            baseline_health = await cls.__async_run_runtime_healthcheck()
-            baseline_health_message = cls.__runtime_health_regression_message(
-                {},
-                baseline_health,
+        baseline_health = await cls.__async_run_runtime_healthcheck()
+        baseline_health_message = cls.__runtime_health_regression_message(
+            {},
+            baseline_health,
+        )
+        if baseline_health_message:
+            logger.warning(
+                f"[UV] 安装前运行环境已存在异常，本次安装仅拦截新增异常："
+                f"{baseline_health_message}"
             )
-            if baseline_health_message:
-                logger.warning(
-                    f"[UV] 安装前运行环境已存在异常，本次安装仅拦截新增异常："
-                    f"{baseline_health_message}"
-                )
 
-            last_error = ""
-            for strategy in strategies:
-                logger.debug(
-                    f"[UV] 尝试使用策略：{strategy.strategy_name} 安装依赖，"
-                    f"命令：{' '.join(strategy.safe_log_command)}"
-                )
-                success, message = await SystemUtils.execute_with_subprocess_async(
-                    strategy.command,
-                    env=strategy.env,
-                    safe_command=strategy.safe_log_command,
-                    timeout=cls.PLUGIN_DEPENDENCY_INSTALL_TIMEOUT,
-                )
-                current_health = await cls.__async_run_runtime_healthcheck()
-                health_message = cls.__installation_regression(success, baseline_health, current_health)
-                recovery = await cls.__async_repair_install_runtime(health_message, constraints_file, baseline_health)
-                result = cls.__installation_result(success, message, strategy.strategy_name, recovery)
-                if result is not None:
-                    return result
-                last_error = message
-            return cls.__exhausted_install_result(last_error)
+        last_error = ""
+        for strategy in strategies:
+            logger.debug(
+                f"[UV] 尝试使用策略：{strategy.strategy_name} 安装依赖，"
+                f"命令：{' '.join(strategy.safe_log_command)}"
+            )
+            success, message = await SystemUtils.execute_with_subprocess_async(
+                strategy.command,
+                env=strategy.env,
+                safe_command=strategy.safe_log_command,
+                timeout=cls.PLUGIN_DEPENDENCY_INSTALL_TIMEOUT,
+            )
+            current_health = await cls.__async_run_runtime_healthcheck()
+            health_message = cls.__installation_regression(success, baseline_health, current_health)
+            recovery = await cls.__async_repair_install_runtime(health_message, constraints_file, baseline_health)
+            result = cls.__installation_result(success, message, strategy.strategy_name, recovery)
+            if result is not None:
+                return result
+            last_error = message
+        return cls.__exhausted_install_result(last_error)
