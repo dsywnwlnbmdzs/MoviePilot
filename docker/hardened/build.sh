@@ -143,11 +143,6 @@ python3 "$work/mp/docker/hardened/prepare_bundle.py" \
     --frontend-dist "$frontend_dist" \
     --output "$work/overlay/bundle"
 cp "$work/mp/docker/hardened/Dockerfile" "$work/overlay/Dockerfile"
-# Copy the exact committed projection module, never an untracked local edit.
-git -C "$root" show "$head:app/runtime/extensions/plugin/projection.py" > "$work/overlay/projection.py"
-projection_sha="$(sha256sum "$work/overlay/projection.py")"
-projection_sha="${projection_sha%% *}"
-[[ "$projection_sha" =~ ^[0-9a-f]{64}$ ]]
 # AI and file-manager Python overlay: no dependency or frontend-base changes.
 for path in "${ai_overlay_paths[@]}"; do
     mkdir -p "$work/overlay/ai-overlay/$(dirname "$path")"
@@ -160,7 +155,6 @@ source "$work/mp/docker/hardened/build_base.sh"
 build_local_base
 docker build --platform linux/amd64 "${build_proxy_args[@]}" --build-arg BASE_IMAGE=moviepilot-local:base \
     --build-arg CLOUDSUBSCRIBE_COMMIT="$plugin_commit" \
-    --build-arg MP_PROJECTION_SHA256="$projection_sha" \
     --build-arg MP_AI_OVERLAY_SHA256="$ai_sha" \
     --label "org.opencontainers.image.revision=$head" \
     --label "org.moviepilot.cloudsubscribe.revision=$plugin_commit" \
