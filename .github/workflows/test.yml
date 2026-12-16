@@ -102,7 +102,16 @@ jobs:
             tests/contracts/architecture/test_architecture_contract_baseline.py \
             tests/contracts/architecture/test_architecture_baseline_cli.py -q
           uv run --locked --no-sync python \
-            scripts/architecture/baseline.py --check-host --diagnostics
+            scripts/architecture/baseline.py --check-host --diagnostics --report /tmp/host-baseline-report.json
+
+      - name: Upload host baseline comparison report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: host-baseline-comparison
+          path: /tmp/host-baseline-report.json
+          if-no-files-found: ignore
+          retention-days: 3
 
   # 与 architecture job 并行执行，两者合计即完整的宿主架构门禁
   architecture-ratchets:
