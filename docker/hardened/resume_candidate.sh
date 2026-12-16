@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-ai_overlay_paths=(app/runtime/hardened.py app/agent/llm/helper.py app/agent/llm/catalog.py app/agent/llm/provider.py app/api/endpoints/storage.py app/runtime/event/contracts.py app/schemas/event.py app/schemas/exports.py app/schemas/types.py)
+ai_overlay_paths=(app/adapters/external/server.py app/adapters/system/plugin/health.py app/adapters/system/plugin/preinstalled.py app/adapters/system/update.py app/agent/llm/catalog.py app/agent/llm/helper.py app/agent/llm/provider.py app/api/endpoints/storage.py app/application/plugin/gateway.py app/runtime/config.py app/runtime/event/contracts.py app/runtime/extensions/plugin/loader.py app/runtime/extensions/plugin/projection.py app/runtime/hardened.py app/runtime/settings.py app/schemas/event.py app/schemas/exports.py app/schemas/types.py app/startup/initializers/modules.py app/startup/initializers/plugins.py)
 ai_overlay_hashes() {
     local revision="$1" path digest
     local hashes=()
@@ -31,27 +31,36 @@ runtime_compatible() {
 # These files are applied by the reviewed overlay, not inherited unchanged
 # from the base image. Candidate-to-candidate checks remain strict.
 base_compatible() {
-    runtime_compatible "$1" "$2" \
-        ':(exclude)app/runtime/extensions/plugin/projection.py' \
-        ':(exclude)app/runtime/hardened.py' \
-        ':(exclude)app/agent/llm/helper.py' \
+    local older="$1" newer="$2"
+    # Allow only reviewed overlay modules and non-runtime build/test metadata.
+    # All other base changes require a full base rebuild.
+    runtime_compatible "$older" "$newer" \
+        ':(exclude)app/adapters/external/server.py' \
+        ':(exclude)app/adapters/system/plugin/health.py' \
+        ':(exclude)app/adapters/system/plugin/preinstalled.py' \
+        ':(exclude)app/adapters/system/update.py' \
         ':(exclude)app/agent/llm/catalog.py' \
+        ':(exclude)app/agent/llm/helper.py' \
         ':(exclude)app/agent/llm/provider.py' \
         ':(exclude)app/api/endpoints/storage.py' \
+        ':(exclude)app/application/plugin/gateway.py' \
+        ':(exclude)app/runtime/config.py' \
         ':(exclude)app/runtime/event/contracts.py' \
+        ':(exclude)app/runtime/extensions/plugin/loader.py' \
+        ':(exclude)app/runtime/extensions/plugin/projection.py' \
+        ':(exclude)app/runtime/hardened.py' \
+        ':(exclude)app/runtime/settings.py' \
         ':(exclude)app/schemas/event.py' \
         ':(exclude)app/schemas/exports.py' \
         ':(exclude)app/schemas/types.py' \
-        ':(exclude)docs/architecture-overview.md' \
-        ':(exclude)tests/api/storage/test_storage_agent_security.py' \
-        ':(exclude)tests/contracts/architecture/test_architecture_contract_baseline.py' \
-        ':(exclude)tests/contracts/architecture/test_architecture_event_facts.py' \
-        ':(exclude)tests/fixtures/architecture/dependency-baseline.json' \
-        ':(exclude)tests/fixtures/architecture/runtime-contract-baseline.json' \
-        ':(exclude)tests/integration/event/test_event_contracts.py' \
-        ':(exclude)docker/hardened/Dockerfile' \
-        ':(exclude)docker/hardened/patch_python_warnings.py' \
-        ':(exclude)docker/hardened/python-compat.md'
+        ':(exclude)app/startup/initializers/modules.py' \
+        ':(exclude)app/startup/initializers/plugins.py' \
+        ':(exclude).github/workflows/**' \
+        ':(exclude)docker/hardened/**' \
+        ':(exclude)docs/**' \
+        ':(exclude)tests/**' \
+        ':(exclude)scripts/benchmark_filter_torrents_rust.py' \
+        ':(exclude)scripts/benchmark_metainfo_rust.py'
 }
 
 # Reuse an already-built image only when its runtime inputs have not changed.
@@ -94,7 +103,7 @@ check_candidate_image() {
     expected_ai="$(ai_overlay_hashes "$head")" || return 1
     docker run --rm --network none --user 1000:1000 \
         --entrypoint /opt/venv/bin/python "$candidate" -c \
-        'import hashlib,sys; from pathlib import Path; paths=["app/runtime/hardened.py","app/agent/llm/helper.py","app/agent/llm/catalog.py","app/agent/llm/provider.py","app/api/endpoints/storage.py","app/runtime/event/contracts.py","app/schemas/event.py","app/schemas/exports.py","app/schemas/types.py"]; hashes=sys.argv[1].split(":"); assert len(hashes)==len(paths); files=[Path("/app")/p for p in paths]; raws=[p.read_bytes() for p in files]; assert all(p.is_file() and not p.is_symlink() for p in files); assert [hashlib.sha256(raw).hexdigest() for raw in raws]==hashes; [compile(raw,str(p),"exec") for p,raw in zip(files,raws)]' "$expected_ai" || return 1
+        'import hashlib,sys; from pathlib import Path; paths=["app/adapters/external/server.py","app/adapters/system/plugin/health.py","app/adapters/system/plugin/preinstalled.py","app/adapters/system/update.py","app/agent/llm/catalog.py","app/agent/llm/helper.py","app/agent/llm/provider.py","app/api/endpoints/storage.py","app/application/plugin/gateway.py","app/runtime/config.py","app/runtime/event/contracts.py","app/runtime/extensions/plugin/loader.py","app/runtime/extensions/plugin/projection.py","app/runtime/hardened.py","app/runtime/settings.py","app/schemas/event.py","app/schemas/exports.py","app/schemas/types.py","app/startup/initializers/modules.py","app/startup/initializers/plugins.py"]; hashes=sys.argv[1].split(":"); assert len(hashes)==len(paths); files=[Path("/app")/p for p in paths]; raws=[p.read_bytes() for p in files]; assert all(p.is_file() and not p.is_symlink() for p in files); assert [hashlib.sha256(raw).hexdigest() for raw in raws]==hashes; [compile(raw,str(p),"exec") for p,raw in zip(files,raws)]' "$expected_ai" || return 1
     echo 'MP_AI_OVERLAY=VERIFIED'
     echo 'MP_FILEMANAGER_OVERLAY=VERIFIED'
     # Run every check as the existing non-root, network-disabled candidate.
