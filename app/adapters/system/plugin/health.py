@@ -856,6 +856,29 @@ class PluginRuntimeHealth:
             resolved_dependency_files, find_links_dirs
         )
 
+    @staticmethod
+    def __resolve_plugin_wheel_dirs(
+        dependency_files: Sequence[Path],
+        find_links_dirs: Optional[Sequence[Path]],
+    ) -> list[Path]:
+        """收集并按传入顺序去重可用的本地 wheels 目录。"""
+        candidates = [
+            dependency_file.parent / "wheels"
+            for dependency_file in dependency_files
+        ]
+        if find_links_dirs:
+            candidates.extend(find_links_dirs)
+        resolved: list[Path] = []
+        seen: set[str] = set()
+        for candidate in candidates:
+            if not candidate.is_dir():
+                continue
+            key = str(candidate.resolve())
+            if key not in seen:
+                seen.add(key)
+                resolved.append(candidate)
+        return resolved
+
     @classmethod
     def __install_packages_with_fallback_unhardened(
         cls,
@@ -863,26 +886,9 @@ class PluginRuntimeHealth:
         find_links_dirs: Optional[List[Path]],
     ) -> Tuple[bool, str]:
         """执行普通镜像的依赖预检、安装与运行环境恢复。"""
-        candidate_dirs = []
-        for dependency_file in resolved_dependency_files:
-            wheels_dir = dependency_file.parent / "wheels"
-            if wheels_dir.is_dir():
-                candidate_dirs.append(wheels_dir)
-        if find_links_dirs:
-            candidate_dirs.extend(find_links_dirs)
-
-        # 去重并保持传入顺序
-        resolved_dirs = []
-        seen_dirs = set()
-        for candidate_dir in candidate_dirs:
-            candidate_path = Path(candidate_dir)
-            if not candidate_path.is_dir():
-                continue
-            candidate_key = str(candidate_path.resolve())
-            if candidate_key in seen_dirs:
-                continue
-            seen_dirs.add(candidate_key)
-            resolved_dirs.append(candidate_path)
+        resolved_dirs = cls.__resolve_plugin_wheel_dirs(
+            resolved_dependency_files, find_links_dirs
+        )
 
         if resolved_dirs:
             for local_wheels_dir in resolved_dirs:
