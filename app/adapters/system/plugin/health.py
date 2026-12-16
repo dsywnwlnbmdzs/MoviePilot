@@ -935,7 +935,7 @@ class PluginRuntimeHealth:
     @classmethod
     def __install_plugin_with_strategies(
         cls,
-        strategies: list,
+        strategies: Sequence[Any],
         constraints_file: Optional[Path],
     ) -> Tuple[bool, str]:
         """串行执行安装策略，并对每次写入后的主程序环境进行健康复核。"""
