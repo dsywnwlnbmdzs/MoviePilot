@@ -6,8 +6,6 @@
       "app/adapters/external/plugin/client.py:PluginMarketTransport.get_local_plugin_candidate": 23,
       "app/adapters/network/http.py:AsyncRequestUtils.get_stream": 20,
       "app/adapters/network/http.py:RequestUtils.get_decoded_xml_content": 18,
-      "app/adapters/system/plugin/health.py:PluginRuntimeHealth.__async_install_packages_with_fallback": 20,
-      "app/adapters/system/plugin/health.py:PluginRuntimeHealth.install_packages_with_fallback": 26,
       "app/agent/callback/__init__.py:StreamingHandler._classify_tool_call": 27,
       "app/agent/lifecycle.py:AgentLifecycleOwner.close": 21,
       "app/agent/llm/helper.py:_patch_gemini_thought_signature": 16,
