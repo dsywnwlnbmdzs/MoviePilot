@@ -43,7 +43,6 @@ from app.runtime.execution import await_task_to_terminal
 from app.runtime.execution import (
     run_in_threadpool_to_completion as _await_thread_operation,
 )
-from app.runtime.hardened import enabled as hardened_enabled
 from app.runtime.log import logger
 from app.runtime.settings import get_runtime_setting
 
@@ -845,6 +844,13 @@ class PluginRuntimeHealth:
         return tuple(Path(item) for item in dependency_files)
 
     @staticmethod
+    def __hardened_mode_enabled() -> bool:
+        """按需加载加固模式策略，避免普通启动增加模块导入。"""
+        from app.runtime.hardened import enabled
+
+        return enabled()
+
+    @staticmethod
     def __verify_preinstalled_dependencies(
         dependency_files: Sequence[Path],
     ) -> Tuple[bool, str]:
@@ -865,7 +871,7 @@ class PluginRuntimeHealth:
         )
         if not resolved_dependency_files:
             return False, "没有传入插件依赖清单"
-        if hardened_enabled():
+        if cls.__hardened_mode_enabled():
             return cls.__verify_preinstalled_dependencies(resolved_dependency_files)
         return cls.__install_packages_with_fallback_unhardened(
             resolved_dependency_files, find_links_dirs
@@ -1129,7 +1135,7 @@ class PluginRuntimeHealth:
         )
         if not resolved_dependency_files:
             return False, "没有传入插件依赖清单"
-        if hardened_enabled():
+        if cls.__hardened_mode_enabled():
             return await _await_thread_operation(
                 cls.__verify_preinstalled_dependencies, resolved_dependency_files
             )
