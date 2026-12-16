@@ -58,7 +58,12 @@ print(values[0])
 PY
 )"
 # The release API must advertise a SHA-256; never skip the checksum on a new release.
+GITHUB_API_HEADERS=()
+if [ -n "${GITHUB_TOKEN:-}" ]; then
+    GITHUB_API_HEADERS=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
+fi
 MP_FRONTEND_SHA256="$(curl --proto '=https' --fail --silent --show-error --max-time 30 \
+    "${GITHUB_API_HEADERS[@]}" \
     "https://api.github.com/repos/jxxghp/MoviePilot-Frontend/releases/tags/$MP_FRONTEND_VERSION" | \
     python3 -c 'import json,re,sys; a=[x.get("digest", "") for x in json.load(sys.stdin)["assets"] if x.get("name")=="dist.zip"]; assert len(a)==1 and re.fullmatch(r"sha256:[0-9a-f]{64}", a[0] or ""); print(a[0][7:])')"
 MP_RESOURCES_COMMIT="$(git ls-remote https://github.com/jxxghp/MoviePilot-Resources.git refs/heads/main | awk 'NR==1 {print $1}')"
