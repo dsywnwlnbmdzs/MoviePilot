@@ -125,7 +125,7 @@ def test_reviewed_runtime_overlay_reuses_base_not_candidate(repo, tmp_path):
     p, _ = repo
     target = p / 'app/adapters/system/plugin/health.py'
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text('reviewed overlay change\\n')
+    target.write_text('reviewed overlay change\n')
     git(p, 'add', '.')
     git(p, 'commit', '-qm', 'reviewed runtime overlay')
     r, calls = invoke(repo, tmp_path)
@@ -143,7 +143,7 @@ def test_unreviewed_runtime_change_refuses_cached_base(repo, tmp_path):
     p, _ = repo
     target = p / 'app/other_runtime.py'
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text('unreviewed runtime change\\n')
+    target.write_text('unreviewed runtime change\n')
     git(p, 'add', '.')
     git(p, 'commit', '-qm', 'unreviewed runtime change')
     r, calls = invoke(repo, tmp_path)
