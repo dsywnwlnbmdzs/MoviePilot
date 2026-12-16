@@ -378,3 +378,92 @@ def test_remote_download_and_image_cleanup_temp_copy_while_preserving_local_sour
     )
     assert local_img.body == b"local-jpeg"
     assert local_source.exists()
+
+
+@pytest.mark.parametrize("fail_at", [None, "2", "3", "1"])
+def test_rename_publishes_only_successful_remote_items(monkeypatch, storage_accounts, fail_at):
+    """
+    递归改名只广播一次，包含中断前成功的项，不携带下载地址和提取码。
+    """
+    storage_accounts[0].type = "u115"
+    principal = SimpleNamespace(is_superuser=True)
+    folder = FileItem(storage="u115", path="/库/旧/", fileid="3", type="dir")
+    files = [
+        FileItem(storage="storage-a", path=f"/库/旧/{n}.mkv", name=f"{n}.mkv", extension="mkv",
+                 type="file", fileid=n, pickcode="private", url="private")
+        for n in ("1", "2")
+    ]
+    events = []
+    monkeypatch.setattr(storage_endpoint.eventmanager, "send_event", lambda kind, data: events.append((kind, data)))
+    monkeypatch.setattr(storage_endpoint, "StorageChain", lambda: SimpleNamespace(
+        list_files=lambda *_args, **_kwargs: files,
+        rename_file=lambda item, name: item.fileid != fail_at,
+    ))
+    monkeypatch.setattr(storage_endpoint, "get_api_runtime_config_snapshot", lambda: SimpleNamespace(
+        media_extensions=[".mkv"], subtitle_extensions=[], audio_extensions=[]))
+    monkeypatch.setattr(storage_endpoint, "ProgressHelper", lambda *_: SimpleNamespace(
+        start=lambda: None, update=lambda **kw: None, end=lambda: None))
+    monkeypatch.setattr(storage_endpoint, "MediaChain", lambda: SimpleNamespace(
+        recognize_by_path=lambda path, **kw: SimpleNamespace(meta_info=path.stem, media_info=True)))
+    monkeypatch.setattr(storage_endpoint, "TransferChain", lambda: SimpleNamespace(
+        recommend_name=lambda meta, mediainfo: f"新的{meta}.mkv"))
+    result = storage_endpoint.rename(folder, "新", True, principal)
+    assert result.success == (fail_at is None)
+    expected = [item for item in (*files, folder) if fail_at is None or int(item.fileid) < int(fail_at)]
+    if not expected:
+        assert not events
+        return
+    assert events == [(storage_endpoint.EventType.StorageChanged, {
+        "operation": "rename", "provider": "u115", "storage": "storage-a",
+        "items": [{"fileid": item.fileid, "path": item.path, "storage": "storage-a", "type": item.type,
+                   "new_name": "新" if item is folder else f"新的{item.fileid}.mkv"} for item in expected],
+    })]
+
+
+def test_manual_rename_ignores_local_and_notification_failure(monkeypatch, storage_accounts):
+    """
+    本地改名不发布远端事件，事件总线异常不改变已成功的网盘操作结果。
+    """
+    events = []
+
+    def fail(kind, data):
+        """
+        记录投递尝试后模拟总线异常。
+        """
+        events.append((kind, data))
+        raise RuntimeError
+
+    monkeypatch.setattr(storage_endpoint.eventmanager, "send_event", fail)
+    monkeypatch.setattr(storage_endpoint, "StorageChain", lambda: SimpleNamespace(rename_file=lambda *_: True))
+    for storage in ("local", "storage-b"):
+        item = FileItem(storage=storage, type="file", path="/a.mkv", fileid="1")
+        assert storage_endpoint.rename(item, "b.mkv", False, SimpleNamespace(is_superuser=True)).success
+    assert len(events) == 1 and events[0][1]["storage"] == "storage-b"
+
+
+@pytest.mark.parametrize("success", [True, False])
+def test_delete_only_publishes_after_success(monkeypatch, storage_accounts, success):
+    """
+    删除前只读通知与成功回执共享关联标识，失败时不触发清理。
+    """
+    events = []
+
+    def record(kind, data):
+        """
+        模拟插件登记临时标识。
+
+        :param kind: 事件类型
+        :param data: 变更数据
+        """
+        events.append(kind)
+        if kind == storage_endpoint.ChainEventType.StorageDeleting:
+            data["observations"]["test"] = "ticket"
+        else:
+            assert data["observations"]["test"] == "ticket"
+
+    monkeypatch.setattr(storage_endpoint.eventmanager, "send_event", record)
+    monkeypatch.setattr(storage_endpoint, "StorageChain", lambda: SimpleNamespace(delete_file=lambda item: success))
+    item = FileItem(storage="storage-b", type="dir", fileid="8", path="/媒体/旧/")
+    assert storage_endpoint.delete(item, SimpleNamespace(is_superuser=True)).success is success
+    assert events == [storage_endpoint.ChainEventType.StorageDeleting] + (
+        [storage_endpoint.EventType.StorageChanged] if success else [])
