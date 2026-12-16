@@ -70,8 +70,9 @@
   },
   "app/adapters/system/plugin/health.py:app.runtime.execution.run_in_threadpool_to_completion": {
     "owners": {
-      "PluginRuntimeHealth.__async_install_packages_with_fallback": 7,
-      "PluginRuntimeHealth.__async_repair_main_runtime_dependencies": 3
+      "PluginRuntimeHealth.__async_repair_main_runtime_dependencies": 3,
+      "PluginRuntimeHealth.__async_install_packages_with_fallback_unhardened": 7,
+      "PluginRuntimeHealth.__async_install_packages_with_fallback": 1
     },
     "target": "app.runtime.execution.run_in_threadpool_to_completion"
   },
