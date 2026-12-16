@@ -294,11 +294,13 @@ def test_hardened_sync_install_only_verifies_preinstalled_dependencies(
     加固镜像同步入口只核验镜像内预装依赖，不调用运行时安装器。
     """
     manifest = tmp_path / "requirements.txt"
-    manifest.write_text("demo>=1\\n", encoding="utf-8")
+    manifest.write_text("demo>=1\n", encoding="utf-8")
     expected = (manifest,)
     monkeypatch.setattr(health_module, "hardened_enabled", lambda: True)
     verifier = Mock(return_value=(True, ""))
-    monkeypatch.setattr(\n        "app.adapters.system.plugin.preinstalled.verify_preinstalled", verifier\n    )
+    monkeypatch.setattr(
+        "app.adapters.system.plugin.preinstalled.verify_preinstalled", verifier
+    )
     installer = Mock()
     monkeypatch.setattr(
         PluginRuntimeHealth,
@@ -318,10 +320,12 @@ def test_hardened_async_install_only_verifies_preinstalled_dependencies(
     加固镜像异步入口在线程池核验预装依赖，不调用运行时安装器。
     """
     manifest = tmp_path / "requirements.txt"
-    manifest.write_text("demo>=1\\n", encoding="utf-8")
+    manifest.write_text("demo>=1\n", encoding="utf-8")
     monkeypatch.setattr(health_module, "hardened_enabled", lambda: True)
     verifier = Mock(return_value=(True, ""))
-    monkeypatch.setattr(\n        "app.adapters.system.plugin.preinstalled.verify_preinstalled", verifier\n    )
+    monkeypatch.setattr(
+        "app.adapters.system.plugin.preinstalled.verify_preinstalled", verifier
+    )
     installer = AsyncMock()
     monkeypatch.setattr(
         PluginRuntimeHealth,
