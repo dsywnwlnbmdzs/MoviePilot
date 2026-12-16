@@ -61,6 +61,8 @@ jobs:
         run: docker info
 
       - name: Build candidate and run offline image checks
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: bash docker/hardened/update.sh
 
       - name: Mark candidate-only build
