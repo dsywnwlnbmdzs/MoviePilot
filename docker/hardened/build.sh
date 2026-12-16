@@ -67,7 +67,7 @@ git -C "$work/plugin" checkout --quiet --detach FETCH_HEAD
 test "$(git -C "$work/plugin" rev-parse HEAD)" = "$plugin_commit"
 # Mount the repository root: Vite writes ../../plugins.v2/cloudsubscribe/dist/assets.
 # The frontend output must survive the temporary build container.
-docker run --rm --user "$(id -u):$(id -g)" \
+docker run --platform linux/amd64 --rm --user "$(id -u):$(id -g)" \
     -e HOME=/tmp -e npm_config_cache=/tmp/npm-cache "${frontend_proxy_env[@]}" \
     -v "$work/plugin:/src" -w /src/frontend/cloudsubscribe \
     node:22.16.0-bookworm-slim sh -euc \
@@ -85,7 +85,7 @@ cp "$work/mp/docker/hardened/Dockerfile" "$work/overlay/Dockerfile"
 cp "$work/mp/docker/hardened/verify_build_inputs.py" "$work/mp/docker/hardened/prepare_browser.py" "$work/overlay/"
 source "$work/mp/docker/hardened/build_base.sh"
 build_local_base
-docker build "${build_proxy_args[@]}" --build-arg BASE_IMAGE=moviepilot-local:base \
+docker build --platform linux/amd64 "${build_proxy_args[@]}" --build-arg BASE_IMAGE=moviepilot-local:base \
     --build-arg CLOUDSUBSCRIBE_COMMIT="$plugin_commit" \
     --label "org.opencontainers.image.revision=$head" \
     --label "org.moviepilot.cloudsubscribe.revision=$plugin_commit" \
