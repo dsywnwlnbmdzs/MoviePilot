@@ -175,6 +175,32 @@ jobs:
       - name: Check mypy error ratchet
         run: uv run --locked --no-sync python scripts/architecture/mypy_ratchet.py
 
+      - name: Diagnose startup import module sets
+        run: |
+          python - <<'PY'
+          import subprocess
+          import sys
+
+          for target in ("app.startup.lifecycle", "app.factory", "app.main"):
+              code = """
+          import importlib, json, sys
+          from app.testing.bootstrap import ensure_sites_stub
+          ensure_sites_stub()
+          before = set(sys.modules)
+          importlib.import_module(TARGET)
+          loaded = sorted(name for name in set(sys.modules) - before if name == "app" or name.startswith("app."))
+          print("STARTUP_MODULES=" + json.dumps(loaded))
+          """.replace("TARGET", repr(target))
+              result = subprocess.run(
+                  [sys.executable, "-c", code],
+                  check=True,
+                  capture_output=True,
+                  text=True,
+              )
+              print(f"TARGET={target}")
+              print(result.stdout.strip())
+          PY
+
       - name: Check startup performance contract
         run: >-
           uv run --locked --no-sync python
