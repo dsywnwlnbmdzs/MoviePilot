@@ -1206,7 +1206,7 @@ class PluginRuntimeHealth:
     @classmethod
     async def __async_install_plugin_with_strategies(
         cls,
-        strategies: list,
+        strategies: Sequence[Any],
         constraints_file: Optional[Path],
     ) -> Tuple[bool, str]:
         """异步执行安装策略，并复核每次依赖写入后的主程序环境。"""
