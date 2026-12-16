@@ -12,8 +12,8 @@ HERE = Path(__file__).resolve().parents[1]
 def build(tmp_path):
     # Use real local Git trees, with only Docker commands simulated.
     plugin = init(tmp_path/'plugin', 'main', {
-        'package.v2.json': '{"CloudSubscribe":{"version":"1.7.21"}}',
-        'plugins.v2/cloudsubscribe/__init__.py': 'class CloudSubscribe:\n    plugin_version = "1.7.21"\n',
+        'package.v2.json': '{"CloudSubscribe":{"version":"1.7.22"}}',
+        'plugins.v2/cloudsubscribe/__init__.py': 'class CloudSubscribe:\n    plugin_version = "1.7.22"\n',
         'plugins.v2/cloudsubscribe/requirements.txt': 'numpy>=2\n',
         'tests/test_cloud_routing.py': 'print("routing")',
         'tests/test_unified_cloudsubscribe.py': 'print("unified")',
@@ -59,7 +59,7 @@ if args[:2]==['image','inspect'] and '--format' in args and args[args.index('--f
 if 'inspect' in args and any('org.moviepilot.cloudsubscribe.revision' in a for a in args):
     print(os.environ['MP_PLUGIN_COMMIT'])
     sys.exit(0)
-if '1.7.21' in args and os.environ['MP_PLUGIN_COMMIT'] in args:
+if '1.7.22' in args and os.environ['MP_PLUGIN_COMMIT'] in args:
     print("VERIFIED")
     sys.exit(0)
 if args[0]=='inspect':
