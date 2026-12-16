@@ -1012,15 +1012,24 @@ async def sync_plugins(
                 if any(not allowed_plugin(pid) for pid in installed_plugins):
                     logger.error("Hardened mode requires a reviewed plugin installation list.")
                     return False
-                candidates = [p for p in plugin_manager.get_local_repo_plugins()
-                              if allowed_plugin(p.id) and str(p.repo_url or "").startswith("local://")]
+                candidates = [
+                    p for p in plugin_manager.get_local_repo_plugins()
+                    if isinstance(p.id, str)
+                    and allowed_plugin(p.id)
+                    and isinstance(p.repo_url, str)
+                    and p.repo_url.startswith("local://")
+                ]
                 if len(candidates) != 1:
                     logger.error("Hardened mode: approved local CloudSubscribe bundle missing or ambiguous.")
                     return False
                 candidate = candidates[0]
+                candidate_repo_url = candidate.repo_url
+                if not isinstance(candidate_repo_url, str):
+                    logger.error("Hardened mode: approved local CloudSubscribe source is invalid.")
+                    return False
                 ok, _ = await _run_plugin_install_async(
                     get_plugin_install_service(),
-                    plugin_id=PLUGIN_ID, repo_url=candidate.repo_url,
+                    plugin_id=PLUGIN_ID, repo_url=candidate_repo_url,
                     package_version=getattr(candidate, "package_version", None),
                     release_version=None, force=True, local_sync=True,
                     explicit_source=True, startup_token=startup_token,
