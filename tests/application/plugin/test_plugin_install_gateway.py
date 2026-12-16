@@ -806,9 +806,9 @@ async def test_hardened_gateway_rejects_unapproved_or_remote_install_requests(
     monkeypatch: pytest.MonkeyPatch, plugin_id, repo_url, release_version
 ) -> None:
     """加固模式在读取库存或执行安装前拒绝非批准插件、远程来源和 Release。"""
-    monkeypatch.setattr(gateway_module, "hardened_enabled", lambda: True)
+    monkeypatch.setattr("app.runtime.hardened.enabled", lambda: True)
     monkeypatch.setattr(
-        gateway_module, "allowed_plugin", lambda value: value == "CloudSubscribe"
+        "app.runtime.hardened.allowed_plugin", lambda value: value == "CloudSubscribe"
     )
     inventory = AsyncMock(return_value=_inventory())
     executor = _executor()
