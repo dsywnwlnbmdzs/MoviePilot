@@ -939,7 +939,7 @@ class PluginRuntimeHealth:
         constraints_file: Optional[Path],
     ) -> Tuple[bool, str]:
         """串行执行安装策略，并对每次写入后的主程序环境进行健康复核。"""
-with cls._package_install_lock:
+        with cls._package_install_lock:
             loaded_modules_before_install = set(sys.modules.keys())
             baseline_health = cls.__run_runtime_healthcheck()
             baseline_health_message = cls.__runtime_health_regression_message({}, baseline_health)
