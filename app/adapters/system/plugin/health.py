@@ -981,7 +981,7 @@ class PluginRuntimeHealth:
                         logger.debug(f"[UV] 已刷新导入系统，新加载的模块: {loaded_modules_during_install}")
                     return result
                 last_error = message
-return cls.__exhausted_install_result(last_error)
+        return cls.__exhausted_install_result(last_error)
 
     @classmethod
     async def __async_run_runtime_healthcheck(cls) -> Dict[str, Tuple[bool, str]]:
