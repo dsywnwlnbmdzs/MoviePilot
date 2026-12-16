@@ -90,6 +90,9 @@ def test_local_merges_keep_fork_unchanged(setup):
     result=run(setup)
     assert result.returncode == 0, result.stderr
     assert 'PLUGIN_SOURCE_REF=security/hardened' in result.stdout
+    assert 'PLUGIN_STABLE_SHA=' in result.stdout
+    assert 'UPSTREAM_MERGED_BRANCH=main ' in result.stdout
+    assert 'UPSTREAM_MERGED_BRANCH=v3 ' in result.stdout
     assert log.read_text().splitlines() == ['v3.3.4', 'a'*64, git(resources,'rev-parse','HEAD'), 'build-only']
     assert heads == (git(mp,'rev-parse','HEAD'),git(plugin,'rev-parse','HEAD'))
 
