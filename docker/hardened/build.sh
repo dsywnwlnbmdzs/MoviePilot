@@ -2,18 +2,26 @@
 # Build the local media image; start only when explicitly requested.
 set -euo pipefail
 start=false
+published=false
+make_runtime=false
 prune_build_cache=false
 resume_candidate=false
 require_cached_base=false
 for arg in "$@"; do
     case "$arg" in
+        --published-base) published=true ;;
+        --build-runtime) make_runtime=true ;;
         --start) start=true ;;
         --prune-build-cache) prune_build_cache=true ;;
         --resume-candidate) resume_candidate=true ;;
         --require-cached-base) require_cached_base=true ;;
-        *) echo "Usage: build.sh [--start] [--prune-build-cache] [--require-cached-base] [--resume-candidate]" >&2; exit 2 ;;
+        *) echo "Usage: build.sh [--start] [--published-base | --build-runtime] [--prune-build-cache] [--require-cached-base] [--resume-candidate]" >&2; exit 2 ;;
     esac
 done
+if { $published || $make_runtime; } && { $resume_candidate || $require_cached_base || $prune_build_cache || { $make_runtime && { $start || $published; }; }; }; then
+    echo 'Incompatible runtime options.' >&2
+    exit 2
+fi
 if $resume_candidate && { $prune_build_cache || $require_cached_base; }; then
     echo 'Resume does not need build or cache options.' >&2
     exit 2
@@ -28,7 +36,7 @@ head="$(git -C "$root" rev-parse HEAD)"
 plugin_commit="${MP_PLUGIN_COMMIT:-d5bfce7d73560d145cc52693f28d53a83259dad4}"
 plugin_version="${MP_PLUGIN_VERSION:-1.7.24}"
 resources_commit="${MP_RESOURCES_COMMIT:-f70966208477f0850a901c775747df3327ace7b8}"
-frontend_sha="${MP_FRONTEND_SHA256:-3c9bc62f05c9a1aebee7b8d91bc5ff5cbf4ddc1dc52e46c1c2665031b967cb77}"
+frontend_sha="${MP_FRONTEND_SHA256:-25ffc5bbeb087f758be02c01f65a5907d2d8c1cf6e0340454ad039e43952bc51}"
 frontend_version="${MP_FRONTEND_VERSION:-v3.3.6}"
 compose_file="${MP_DEPLOY_COMPOSE:-$root/docker/hardened/compose.yaml}"
 candidate="moviepilot-local:media-candidate"
@@ -100,7 +108,9 @@ fi
 # The reviewed frontend hash is tied to this MP release. Stop on upstream version changes.
 grep -Fxq "FRONTEND_VERSION = '$frontend_version'" "$work/mp/version.py"
 # Fail early on host download errors, and retain verified compressed assets.
-python3 "$work/mp/docker/hardened/prepare_browser.py" prefetch "$work/overlay/browser-artifacts"
+if ! $published; then
+    python3 "$work/mp/docker/hardened/prepare_browser.py" prefetch "$work/overlay/browser-artifacts"
+fi
 git -C "$work/plugin" init -q
 if [ -n "${MP_PLUGIN_REPO:-}" ]; then
     git -C "$work/plugin" fetch --no-tags "$MP_PLUGIN_REPO" "$plugin_commit"
@@ -122,12 +132,22 @@ if [[ "$plugin_version" = "1.7.20" || "$plugin_version" = "1.7.21" || "$plugin_v
         PYTHONDONTWRITEBYTECODE=1 python3 "$work/plugin/tests/test_filemanager_sync.py"
     fi
 fi
+if $make_runtime || $published; then
+    source "$root/docker/hardened/runtime_image.sh"
+    runtime_key="$(runtime_fingerprint "$work/plugin/plugins.v2/cloudsubscribe/requirements.txt")"
+    echo "RUNTIME_KEY=$runtime_key"
+    runtime_image="moviepilot-local:runtime"
+    if $published; then
+        fetch_runtime
+        python3 "$root/docker/hardened/registry_pull.py" node
+    fi
+fi
 # Mount the repository root: Vite writes ../../plugins.v2/cloudsubscribe/dist/assets.
 # The frontend output must survive the temporary build container.
 docker run --platform linux/amd64 --rm --user "$(id -u):$(id -g)" \
     -e HOME=/tmp -e npm_config_cache=/tmp/npm-cache "${frontend_proxy_env[@]}" \
     -v "$work/plugin:/src" -w /src/frontend/cloudsubscribe \
-    node:22.16.0-bookworm-slim sh -euc \
+    "${node_image:-node:22.16.0-bookworm-slim}" sh -euc \
     'run_pnpm() {
         npx --yes pnpm@10.25.0 "$@" || {
             rc=$?
@@ -166,8 +186,19 @@ ai_sha="$(ai_overlay_hashes "$head")"
 cp "$work/mp/docker/hardened/verify_build_inputs.py" "$work/mp/docker/hardened/prepare_browser.py" \
     "$work/mp/docker/hardened/patch_python_warnings.py" "$work/overlay/"
 source "$work/mp/docker/hardened/build_base.sh"
-build_local_base
-docker build --platform linux/amd64 "${build_proxy_args[@]}" --build-arg BASE_IMAGE=moviepilot-local:base \
+if $make_runtime || $published; then
+    if $make_runtime; then
+        build_local_base
+        build_runtime
+    fi
+    check_runtime
+    cp "$work/mp/docker/hardened/Dockerfile.plugin" "$work/overlay/Dockerfile"
+    base_image="$runtime_image"
+else
+    build_local_base
+    base_image=moviepilot-local:base
+fi
+docker build --platform linux/amd64 "${build_proxy_args[@]}" --build-arg BASE_IMAGE="$base_image" \
     --build-arg CLOUDSUBSCRIBE_COMMIT="$plugin_commit" \
     --build-arg MP_AI_OVERLAY_SHA256="$ai_sha" \
     --label "org.opencontainers.image.revision=$head" \
@@ -209,6 +240,11 @@ if $start; then
             docker tag moviepilot-local:media moviepilot-local:media-previous
         fi
         docker tag "$candidate" moviepilot-local:media
+    fi
+    if $published; then
+        start_published
+        echo "LOCAL_MEDIA_SERVICES_STARTED=YES"
+        exit 0
     fi
     docker compose -f "$compose_file" up -d
     python3 "$root/docker/hardened/deployment_check.py" wait "$compose_file"

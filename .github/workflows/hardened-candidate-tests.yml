@@ -1,68 +1,48 @@
 name: Hardened Candidate Tests
-
 on:
   push:
-    branches:
-      - security/hardened
-    paths:
-      - "docker/hardened/**"
-      - "docker/Dockerfile"
-      - "docker/system-baseline"
-      - "app/**"
-      - ".github/workflows/hardened-candidate-tests.yml"
-      - "pyproject.toml"
-      - "uv.lock"
+    branches: [security/hardened, ci/ghcr-media-runtime]
   workflow_dispatch:
-
 permissions:
   contents: read
-
 concurrency:
   group: hardened-candidate-tests-${{ github.ref }}
   cancel-in-progress: true
-
 jobs:
   hardened-tests:
-    name: Hardened offline regression suite
-    runs-on: ubuntu-latest
+    if: github.repository == 'dsywnwlnbmdzs/MoviePilot'
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
-      - name: Checkout exact candidate commit
-        uses: actions/checkout@v7
-
-      - name: Set up Python and uv
-        uses: astral-sh/setup-uv@v10.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.0.1
         with:
           python-version: "3.14"
-          enable-cache: true
-          cache-dependency-glob: |
-            pyproject.toml
-            uv.lock
-
-      - name: Install locked project and test dependencies
-        run: uv sync --locked
-
-      - name: Run hardened candidate regression tests
-        run: uv run --locked --no-sync python -m pytest docker/hardened/tests -q
-
+          enable-cache: false
+      - run: uv sync --locked
+      - run: uv run --locked --no-sync python -m pytest docker/hardened/tests tests/hardened -q
   candidate-image:
-    name: Build and smoke-check candidate image (no deployment)
-    needs: hardened-tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
+    if: github.repository == 'dsywnwlnbmdzs/MoviePilot'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    permissions:
+      contents: read
+      packages: write
+    env:
+      REPO: ghcr.io/dsywnwlnbmdzs/moviepilot-runtime
     steps:
-      - name: Checkout exact candidate commit
-        uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.sha }}
-
-      - name: Verify Docker engine
-        run: docker info
-
-      - name: Build candidate and run offline image checks
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: bash docker/hardened/update.sh
-
-      - name: Mark candidate-only build
-        run: echo 'CANDIDATE_ONLY_NO_DEPLOYMENT=YES'
+          persist-credentials: false
+      - name: Build runtime and verify local plugin layer
+        run: |
+          set -eo pipefail
+          test "$(uname -m)" = x86_64
+          bash docker/hardened/build.sh --build-runtime
+          key=$(docker image inspect --format '{{index .Config.Labels "org.moviepilot.runtime.key"}}' moviepilot-local:runtime)
+          [[ $key =~ ^[0-9a-f]{64}$ ]]
+          echo "KEY=$key" >> "$GITHUB_ENV"
+          docker run --rm --network none --entrypoint /bin/sh moviepilot-local:runtime -ec 'test ! -e /opt/moviepilot-plugins && test -x /opt/mp-browser/chrome'
+          docker image inspect --format '{{.Id}} {{.Size}}' moviepilot-local:runtime moviepilot-local:media-candidate
