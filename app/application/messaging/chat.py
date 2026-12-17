@@ -217,6 +217,25 @@ class AgentHistoryAdmission:
     admitted: bool
 
 
+@dataclass(frozen=True, slots=True)
+class WebAgentHistoryTurnContext:
+    """
+    版本 2 对话流与运行中补充消息共用的已准入轮次上下文。
+
+    :param version: 准入绑定的实际会话实例与快照版本
+    :param client_turn_id: 客户端提交的规范轮次 UUID
+    :param request_digest: 完整执行参数的规范 SHA-256 摘要
+    :param turn_event: 用于 start/steering 事件的公共 turn 载荷，不含内部摘要
+    :param existing_messages_json: 准入事务读取到的当前展示 JSON，用于构造目标替换
+    """
+
+    version: AgentHistoryVersion
+    client_turn_id: str
+    request_digest: str
+    turn_event: dict[str, Any]
+    existing_messages_json: str = "[]"
+
+
 class AgentHistoryRepository(Protocol):
     """
     版本历史的短事务端口；所有值必须在成功提交或一致读取后返回。
@@ -269,6 +288,15 @@ class AgentHistoryRepository(Protocol):
         :param client_turn_ids: 需要读取的输入身份，最多 100 项且不重复
         :return: 同行快照；不存在精确归属会话时为 None
         :raises AgentHistoryConflictError: 遗留消息身份冲突或绑定竞争无法收口
+        """
+        ...
+
+    def view_session(self, session_id: str) -> Optional[AgentHistorySnapshot]:
+        """
+        为已授权的超级管理员只读投影会话展示，保留原行的历史保护状态。
+
+        :param session_id: 规范服务端会话标识
+        :return: 不含轮次回执的同行快照，缺失时为 None
         """
         ...
 
@@ -995,6 +1023,16 @@ class AgentChatPersistenceService:
         return await self._run_operation(
             session_id, lambda: repository.read_session(session_id, user_id, client_turn_ids),
         )
+
+    async def async_view_history_session(self, *, session_id: str) -> Optional[AgentHistorySnapshot]:
+        """
+        经共享 worker 读取超级管理员可查看的展示快照。
+
+        :param session_id: 调用方已校验超级管理员权限的规范会话标识
+        :return: 不含轮次回执的冻结快照，缺失时为 None
+        """
+        repository = self._require_history_repository()
+        return await self._run_operation(session_id, lambda: repository.view_session(session_id))
 
     async def async_commit_history_turn(
         self, *, version: AgentHistoryVersion, client_turn_id: str,

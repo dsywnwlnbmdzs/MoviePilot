@@ -3,6 +3,7 @@
 """
 
 import asyncio
+import base64
 import json
 import time
 import uuid
@@ -26,12 +27,6 @@ from app.api.endpoints import agent as agent_endpoint
 from app.api.endpoints.agent import web_agent_stream
 from app.application.messaging import agent as agent_application
 from app.application.messaging.agent import (
-    _WEB_AGENT_FILE_REGISTRY,
-    configure_web_agent_message_runtime,
-    reset_web_agent_message_runtime,
-    wait_web_agent_background_tasks,
-)
-from app.application.messaging.agent import (
     WebAgentEventPublisher as _WebAgentEventPublisher,
 )
 from app.application.messaging.agent import (
@@ -50,7 +45,7 @@ from app.application.messaging.agent import (
     build_web_agent_input_attachments as _build_web_agent_input_attachments,
 )
 from app.application.messaging.agent import (
-    build_web_agent_message_events as _build_web_agent_message_events,
+    build_web_agent_message_events_async as _build_web_agent_message_events,
 )
 from app.application.messaging.agent import (
     build_web_agent_session_id as _build_web_agent_session_id,
@@ -63,6 +58,11 @@ from app.application.messaging.agent import (
 )
 from app.application.messaging.agent import (
     collect_web_agent_traditional_events as _collect_web_agent_traditional_events,
+)
+from app.application.messaging.agent import (
+    configure_web_agent_message_runtime,
+    reset_web_agent_message_runtime,
+    wait_web_agent_background_tasks,
 )
 from app.application.messaging.agent import (
     has_web_agent_traditional_interaction as _has_web_agent_traditional_interaction,
@@ -103,6 +103,7 @@ from app.application.messaging.webagent.stream import (
 )
 from app.chain.message import MessageChain
 from app.db.oper.agentchat import AgentChatOper
+from app.runtime.cache import AsyncFileCache
 from app.runtime.events import Event
 from app.schemas.notification import ChannelCapability, ChannelCapabilityManager
 from app.schemas.types import EventType, MessageType, NotificationChannel
@@ -860,11 +861,12 @@ def test_web_agent_channel_supports_streaming_and_attachments():
     assert ChannelCapabilityManager.supports_capability(NotificationChannel.WebAgent, ChannelCapability.FILE_SENDING)
 
 
-def test_build_web_agent_message_events_extracts_image():
+@pytest.mark.asyncio
+async def test_build_web_agent_message_events_extracts_image():
     """
     Agent 工具发送图片消息时应转换为图片附件事件。
     """
-    events = _build_web_agent_message_events(
+    events = await _build_web_agent_message_events(
         schemas.Message(
             channel=NotificationChannel.WebAgent,
             mtype=MessageType.Agent,
@@ -961,14 +963,15 @@ def test_collect_web_agent_traditional_events_does_not_emit_submit_hint():
     assert events == []
 
 
-def test_build_web_agent_message_events_registers_local_file(tmp_path):
+@pytest.mark.asyncio
+async def test_build_web_agent_message_events_registers_local_file(tmp_path):
     """
     Agent 工具发送本地文件时应生成可下载附件事件。
     """
     file_path = tmp_path / "report.txt"
     file_path.write_text("hello", encoding="utf-8")
 
-    events = _build_web_agent_message_events(
+    events = await _build_web_agent_message_events(
         schemas.Message(
             channel=NotificationChannel.WebAgent,
             mtype=MessageType.Agent,
@@ -986,18 +989,82 @@ def test_build_web_agent_message_events_registers_local_file(tmp_path):
     assert attachment["mime_type"] == "text/plain"
     assert attachment["size"] == 5
     assert attachment["url"].startswith("message/agent/file/")
-    assert agent_application.get_web_agent_registered_file(attachment["url"], owner_id="1")
-    assert agent_application.get_web_agent_registered_file(attachment["url"], owner_id="2") is None
+    assert await agent_application.get_web_agent_registered_file(attachment["url"], owner_id="1")
+    assert await agent_application.get_web_agent_registered_file(attachment["url"], owner_id="2") is None
 
 
-def test_build_web_agent_message_events_registers_voice_attachment(tmp_path):
+@pytest.mark.asyncio
+async def test_register_web_agent_file_prunes_oldest_entry(tmp_path, monkeypatch):
+    """
+    达到容量后淘汰最早的附件引用，同时保留源文件和最新登记。
+    """
+    monkeypatch.setattr(agent_application, "WEB_AGENT_FILE_MAX_ITEMS", 1)
+    monkeypatch.setattr(agent_application, "AsyncFileCache", lambda **kwargs: AsyncFileCache(base=tmp_path, **kwargs))
+    source = tmp_path / "report.txt"
+    source.write_text("hello", encoding="utf-8")
+    older = await agent_application.register_web_agent_file(str(source), owner_id="1")
+    newer = await agent_application.register_web_agent_file(str(source), owner_id="1")
+
+    assert older and newer
+    assert await agent_application.get_web_agent_registered_file(older["url"], owner_id="1") is None
+    stored = await agent_application.get_web_agent_registered_file(newer["url"], owner_id="1")
+    assert stored and stored["path"] == source
+    assert source.read_text(encoding="utf-8") == "hello"
+
+
+@pytest.mark.asyncio
+async def test_resolve_web_agent_uploaded_images_checks_owner_and_inline_budget(tmp_path, monkeypatch):
+    """
+    只能解析本人的真实图片，对旧引用、错归属和超过单次预算的数据保留失效语义。
+    """
+    png = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAK+QyX8AAAAASUVORK5CYII="
+    )
+    old_path, current_path, private_path = (
+        tmp_path / "old.png", tmp_path / "current-upload", tmp_path / "private.png",
+    )
+    for path in (old_path, current_path, private_path):
+        path.write_bytes(png)
+    now = time.time()
+    expired = now - agent_application.WEB_AGENT_FILE_TTL_SECONDS - 1
+    monkeypatch.setattr(agent_application, "time", SimpleNamespace(time=lambda: expired))
+    old = (await agent_application.register_web_agent_file(str(old_path), owner_id="1"))["url"]
+    assert await agent_application.resolve_web_agent_uploaded_images([old], owner_id="1")
+    monkeypatch.setattr(agent_application, "time", SimpleNamespace(time=lambda: now))
+    assert await agent_application.resolve_web_agent_uploaded_images([old], owner_id="1") == {}
+    current = (await agent_application.register_web_agent_file(str(current_path), owner_id="1"))["url"]
+    private = (await agent_application.register_web_agent_file(str(private_path), owner_id="2"))["url"]
+    malformed = f"{current}/extra"
+    api_ref = f"/api/v1/{current}"
+    monkeypatch.setattr(agent_application, "WEB_AGENT_UPLOAD_MAX_BYTES", len(png))
+    agent = _get_web_agent_type()(
+        session_id="web-agent:upload-vision",
+        user_id="1",
+        channel=NotificationChannel.WebAgent.value,
+        source="web-agent",
+    )
+    resolve = agent._get_user_image_resolver()
+    expected = f"data:image/png;base64,{base64.b64encode(png).decode('ascii')}"
+
+    assert await resolve([old, api_ref]) == {api_ref: expected}
+    assert await resolve([malformed, private, old]) == {}
+    current_path.unlink()
+    assert await resolve([old, current, private]) == {}
+    agent.user_id = "2"
+    assert await resolve([private]) == {private: expected}
+    agent.source = None
+    assert await resolve([private]) == {}
+
+
+@pytest.mark.asyncio
+async def test_build_web_agent_message_events_registers_voice_attachment(tmp_path):
     """
     Agent 工具发送语音时应转换为可播放的音频附件事件。
     """
     voice_path = tmp_path / "reply.wav"
     voice_path.write_bytes(b"wav-bytes")
 
-    events = _build_web_agent_message_events(
+    events = await _build_web_agent_message_events(
         schemas.Message(
             channel=NotificationChannel.WebAgent,
             mtype=MessageType.Agent,
@@ -1347,43 +1414,29 @@ def test_prepare_web_agent_audio_attachment_async_timeout_falls_back(tmp_path):
     assert killed is True
 
 
-def test_transcribe_web_agent_audio_files_reads_registered_upload(tmp_path):
+@pytest.mark.asyncio
+async def test_transcribe_web_agent_audio_files_reads_registered_upload(tmp_path):
     """
     WebAgent 上传录音应从临时附件登记表读取并转写为文本。
     """
     voice_path = tmp_path / "recording.webm"
     voice_path.write_bytes(b"webm-bytes")
-    _WEB_AGENT_FILE_REGISTRY["audio-test"] = {
-        "path": voice_path,
-        "name": "recording.webm",
-        "mime_type": "audio/webm",
-        "owner_id": "1",
-        "created_at": time.time(),
-    }
-
-    try:
-        with (
-            patch(
-                "app.application.messaging.agent.is_audio_input_available",
-                return_value=True,
-            ),
-            patch(
-                "app.application.messaging.agent.transcribe_audio",
-                return_value="帮我推荐一部电影",
-            ) as transcribe_audio,
-        ):
-            audio_files = _resolve_web_agent_audio_refs(
-                ["message/agent/file/audio-test"],
-                owner_id="1",
-            )
-            foreign_audio_files = _resolve_web_agent_audio_refs(
-                ["message/agent/file/audio-test"],
-                owner_id="2",
-            )
-            _WEB_AGENT_FILE_REGISTRY.pop("audio-test", None)
-            transcript = _transcribe_web_agent_audio_files(audio_files)
-    finally:
-        _WEB_AGENT_FILE_REGISTRY.pop("audio-test", None)
+    attachment = await agent_application.register_web_agent_file(str(voice_path), owner_id="1")
+    assert attachment is not None
+    ref = attachment["url"]
+    audio_files = await _resolve_web_agent_audio_refs([ref], owner_id="1")
+    foreign_audio_files = await _resolve_web_agent_audio_refs([ref], owner_id="2")
+    with (
+        patch(
+            "app.application.messaging.agent.is_audio_input_available",
+            return_value=True,
+        ),
+        patch(
+            "app.application.messaging.agent.transcribe_audio",
+            return_value="帮我推荐一部电影",
+        ) as transcribe_audio,
+    ):
+        transcript = _transcribe_web_agent_audio_files(audio_files)
 
     assert len(audio_files) == 1
     assert foreign_audio_files == []
@@ -2624,9 +2677,9 @@ def test_web_agent_traditional_stream_keeps_alive_and_saves_after_done():
     assert snapshot_finished.wait(timeout=1)
 
 
-def test_web_agent_traditional_stream_drains_collection_on_cancellation():
+def test_web_agent_traditional_stream_saves_after_reader_cancellation():
     """
-    传统 SSE 被取消时必须等待请求级 collection 子任务完成清理。
+    传统 SSE 客户端断开后仍应由应用任务所有者完成收集并安排历史保存。
     """
     payload = schemas.AgentWebChatRequest(text="/状态", session_id="traditional-cancel")
     request = SimpleNamespace(is_disconnected=AsyncMock(return_value=False))
@@ -2634,25 +2687,20 @@ def test_web_agent_traditional_stream_drains_collection_on_cancellation():
 
     async def scenario():
         """
-        取消正在等待的 SSE 读取，并观察 collection 的清理时序。
+        取消 SSE 消费并观察独立传统任务仍能取得终态。
         """
         started = asyncio.Event()
-        cancelling = asyncio.Event()
-        release_cleanup = asyncio.Event()
-        cleanup_finished = asyncio.Event()
+        release_collection = asyncio.Event()
+        collection_finished = asyncio.Event()
 
         async def blocked_collect(**_kwargs):
             """
-            阻塞传统消息收集，并在取消后等待测试释放清理。
+            阻塞传统消息收集，等待测试模拟消息链路完成。
             """
             started.set()
-            try:
-                await asyncio.Event().wait()
-            except asyncio.CancelledError:
-                cancelling.set()
-                await release_cleanup.wait()
-                cleanup_finished.set()
-                raise
+            await release_collection.wait()
+            collection_finished.set()
+            return [{"type": "delta", "content": "结果已收集"}]
 
         with (
             patch(
@@ -2675,6 +2723,10 @@ def test_web_agent_traditional_stream_drains_collection_on_cancellation():
                 "app.application.messaging.agent.collect_web_agent_traditional_events",
                 side_effect=blocked_collect,
             ),
+            patch(
+                "app.application.messaging.agent.save_web_agent_display_snapshot",
+                new_callable=AsyncMock,
+            ) as save_snapshot,
         ):
             response = await web_agent_stream(payload, request, user)
             iterator = response.body_iterator.__aiter__()
@@ -2682,16 +2734,82 @@ def test_web_agent_traditional_stream_drains_collection_on_cancellation():
             pending_chunk = asyncio.create_task(anext(iterator))
             await asyncio.wait_for(started.wait(), timeout=1)
             pending_chunk.cancel()
-            await asyncio.wait_for(cancelling.wait(), timeout=1)
-            assert pending_chunk.done() is False
-            assert cleanup_finished.is_set() is False
-
-            release_cleanup.set()
             result = await asyncio.gather(pending_chunk, return_exceptions=True)
             assert isinstance(result[0], StopAsyncIteration)
-            assert cleanup_finished.is_set() is True
+            assert collection_finished.is_set() is False
+
+            release_collection.set()
+            await wait_web_agent_background_tasks()
+            assert collection_finished.is_set() is True
+            save_snapshot.assert_awaited_once()
 
     asyncio.run(scenario())
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("outcome", ["unconsumed", "timeout", "shutdown", "disconnect"])
+async def test_web_agent_traditional_execution_before_first_frame(outcome: str) -> None:
+    """
+    验证未读首帧时的执行归属、业务超时终态、应用关停和心跳探测断线。
+
+    :param outcome: 受控的业务结果或传输中断时机
+    """
+    payload = schemas.AgentWebChatRequest(text="/状态", session_id="traditional-unconsumed")
+    request = SimpleNamespace(is_disconnected=AsyncMock(return_value=outcome == "disconnect"))
+    user = SimpleNamespace(id=1, name="admin", is_superuser=True)
+    started = asyncio.Event()
+    release = asyncio.Event()
+    finished = asyncio.Event()
+
+    async def collect(**_kwargs):
+        """
+        通过屏障区分客户端关闭和应用关闭，超时异常不得被作为保活信号吞掉。
+        """
+        started.set()
+        try:
+            if outcome == "timeout":
+                raise TimeoutError("internal timeout details")
+            await release.wait()
+            return [{"type": "delta", "content": "结果已收集"}]
+        finally:
+            finished.set()
+
+    with (
+        patch.object(agent_application, "WEB_AGENT_STREAM_HEARTBEAT_SECONDS", 0.01),
+        patch.object(agent_application, "is_web_agent_traditional_message", return_value=True),
+        patch.object(agent_application, "ensure_web_agent_command_allowed", return_value=None),
+        patch.object(agent_application, "get_web_agent_unknown_command_message", return_value=None),
+        patch.object(agent_application, "build_web_agent_session_id_async", return_value="web-agent:traditional"),
+        patch.object(agent_application, "collect_web_agent_traditional_events", side_effect=collect) as collector,
+        patch.object(agent_application, "save_web_agent_display_snapshot", new_callable=AsyncMock) as save_snapshot,
+    ):
+        response = await web_agent_stream(payload, request, user)
+        try:
+            await asyncio.wait_for(started.wait(), timeout=1)
+            if outcome == "shutdown":
+                await agent_application.shutdown_web_agent_background_tasks()
+                assert finished.is_set()
+            elif outcome != "unconsumed":
+                async with asyncio.timeout(1):
+                    body = "".join([chunk async for chunk in response.body_iterator])
+                if outcome == "timeout":
+                    assert '"type": "error"' in body
+                    assert body.count('"type": "done"') == 1
+                    assert "internal timeout details" not in body
+                else:
+                    assert '"type": "done"' not in body
+                    assert not finished.is_set()
+        finally:
+            release.set()
+            await asyncio.wait_for(wait_web_agent_background_tasks(), timeout=1)
+
+    collector.assert_awaited_once()
+    assert finished.is_set()
+    if outcome in {"unconsumed", "disconnect"}:
+        save_snapshot.assert_awaited_once()
+        assert [row["content"] for row in save_snapshot.await_args.kwargs["messages"]] == ["/状态", "结果已收集"]
+    else:
+        save_snapshot.assert_not_awaited()
 
 
 def test_web_agent_stream_sends_done_before_snapshot_persistence_finishes():
@@ -2804,11 +2922,12 @@ async def _collect_streaming_response(
     return chunks
 
 
-def test_build_web_agent_message_events_extracts_choice_card():
+@pytest.mark.asyncio
+async def test_build_web_agent_message_events_extracts_choice_card():
     """
     Agent 按钮通知应转换为 Web 选择卡片事件而非普通文本。
     """
-    events = _build_web_agent_message_events(
+    events = await _build_web_agent_message_events(
         schemas.Message(
             channel=NotificationChannel.WebAgent,
             mtype=MessageType.Agent,
@@ -2921,3 +3040,102 @@ def test_personal_learning_commands_are_not_admin_traditional_commands():
     assert is_web_agent_traditional_message('/memory-other')
     assert is_web_agent_traditional_message('/skills')
     assert is_web_agent_traditional_message('/skills install example')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("spec_version", ["2.0", "2.4"])
+async def test_web_agent_stream_keeps_running_and_closes_publisher_on_asgi_send_disconnect(
+    spec_version: str,
+) -> None:
+    """
+    客户端在 ASGI send() 期间断线关闭流（触发 GeneratorExit）时，不得取消后台 run_agent()，
+    同时必须立即关闭事件发布器拒绝敏感输出，并把完整助手回复持久化到历史。
+    """
+    from starlette.requests import ClientDisconnect
+
+    payload = schemas.AgentWebChatRequest(text="检查系统状态", session_id="browser-send-disconnect")
+    request = SimpleNamespace(
+        headers={"X-MoviePilot-Agent-Interaction": "1"},
+        is_disconnected=AsyncMock(return_value=False),
+    )
+    user = SimpleNamespace(id=1, name="admin", is_superuser=True)
+    chunk_sent = asyncio.Event()
+    allow_finish = asyncio.Event()
+    observed = {"cancelled": False, "protected_after_disconnect": None}
+
+    async def running_agent(**kwargs):
+        """
+        先发送首段触发 ASGI send 阻塞，等待断线后继续产生尾段并验证受保护回调已被关闭。
+        """
+        kwargs["output_callback"]("前段回复")
+        try:
+            await asyncio.wait_for(allow_finish.wait(), timeout=2)
+        except asyncio.CancelledError:
+            observed["cancelled"] = True
+            raise
+        observed["protected_after_disconnect"] = kwargs["protected_output_callback"]("secret-value")
+        kwargs["output_callback"]("后段完整回复")
+
+    fake_manager = SimpleNamespace(
+        is_session_busy=lambda _sid: False,
+        matches_secret_confirmation=lambda *_args, **_kwargs: False,
+        submit_steering_message=AsyncMock(return_value=None),
+        process_message=AsyncMock(side_effect=running_agent),
+    )
+    save_snapshot = AsyncMock()
+    disconnect_ready = asyncio.Event()
+    body_frames = 0
+
+    async def send(message: dict) -> None:
+        """
+        在发送第二条正文帧时模拟客户端断线。
+        """
+        nonlocal body_frames
+        if message["type"] == "http.response.body":
+            body_frames += 1
+            if body_frames == 2:
+                chunk_sent.set()
+                if spec_version == "2.4":
+                    raise OSError("client socket closed")
+                disconnect_ready.set()
+                await asyncio.Event().wait()
+
+    async def receive() -> dict:
+        """
+        在 ASGI 2.0 模式下发送 http.disconnect 中断 stream_response。
+        """
+        await disconnect_ready.wait()
+        return {"type": "http.disconnect"}
+
+    with (
+        patch.object(
+            agent_application,
+            "get_api_runtime_config_snapshot",
+            return_value=SimpleNamespace(ai_agent_enable=True),
+        ),
+        patch.object(agent_application, "is_web_agent_traditional_message", return_value=False),
+        patch.object(agent_application, "has_web_agent_traditional_interaction", return_value=False),
+        patch.object(agent_application, "build_web_agent_session_id_async", return_value="web-agent:send-dc"),
+        patch.object(agent_application, "bind_web_agent_user_session"),
+        patch.object(agent_application.agent_application, "get_running_agent_manager", return_value=fake_manager),
+        patch.object(agent_application.agent_application, "get_web_agent_type", return_value=object),
+        patch.object(agent_application, "save_web_agent_display_snapshot", save_snapshot),
+    ):
+        response = await web_agent_stream(payload, request, user)
+        scope = {"type": "http", "asgi": {"spec_version": spec_version}}
+        if spec_version == "2.4":
+            with pytest.raises(ClientDisconnect):
+                await response(scope, receive, send)
+        else:
+            await response(scope, receive, send)
+        assert chunk_sent.is_set()
+        allow_finish.set()
+        await asyncio.wait_for(wait_web_agent_background_tasks(), timeout=2)
+
+    assert observed["cancelled"] is False
+    assert observed["protected_after_disconnect"] is False
+    save_snapshot.assert_awaited_once()
+    saved_messages = save_snapshot.await_args.kwargs["messages"]
+    assert saved_messages[-1]["role"] == "assistant"
+    assert "前段回复" in saved_messages[-1]["content"]
+    assert "后段完整回复" in saved_messages[-1]["content"]

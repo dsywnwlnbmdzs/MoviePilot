@@ -6,16 +6,20 @@ from typing import Optional
 
 from pydantic import BaseModel, Field
 
+from app.schemas.types import MediaSource
+
 
 class CalendarSubscription(BaseModel):
     """
-    日历使用的订阅摘要，仅保留卡片展示与入库状态所需字段。
+    日历使用的订阅摘要，仅保留卡片展示、媒体详情跳转与入库状态所需字段。
     """
 
     id: Optional[int] = Field(default=None, description="订阅标识")
     name: Optional[str] = Field(default=None, description="订阅名称")
     type: Optional[str] = Field(default=None, description="电影或电视剧")
     year: Optional[str] = Field(default=None, description="发行年份")
+    media_source: Optional[MediaSource] = Field(default=None, description="媒体数据源")
+    media_id: Optional[str] = Field(default=None, description="数据源原生 ID")
     season: Optional[int] = Field(default=None, description="订阅季号")
     poster: Optional[str] = Field(default=None, description="海报地址")
     start_episode: Optional[int] = Field(default=None, description="开始集数")
@@ -39,17 +43,17 @@ class CalendarEpisode(BaseModel):
 
 class CalendarDate(BaseModel):
     """
-    单个订阅在同一播出日期的事件摘要。
+    单个订阅在同一发行或播出日期的事件摘要。
     """
 
-    date: str = Field(description="播出或上映日期，格式为 YYYY-MM-DD")
+    date: str = Field(description="电影数字发行日（缺失时取上映日）或剧集播出日，格式为 YYYY-MM-DD")
     episodes: list[CalendarEpisode] = Field(default_factory=list, description="当天播出的分集，电影为空")
     runtime: Optional[int] = Field(default=None, description="单集或电影时长，单位分钟")
 
 
 class SubscribeCalendarEvent(CalendarDate):
     """
-    关联订阅与其播出日期的可展示日历项。
+    关联订阅与其发行或播出日期的可展示日历项。
     """
 
     subscribe: CalendarSubscription = Field(description="当前用户可见的订阅摘要及入库进度")

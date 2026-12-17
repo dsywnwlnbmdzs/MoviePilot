@@ -10,10 +10,12 @@ HERE = Path(__file__).resolve().parents[1]
 
 @pytest.fixture
 def build(tmp_path):
+    from test_overlay_inventory import _paths
+    overlay = _paths((HERE / "Dockerfile").read_text())
     # Use real local Git trees, with only Docker commands simulated.
     plugin = init(tmp_path/'plugin', 'main', {
-        'package.v2.json': '{"CloudSubscribe":{"version":"1.7.22"}}',
-        'plugins.v2/cloudsubscribe/__init__.py': 'class CloudSubscribe:\n    plugin_version = "1.7.22"\n',
+        'package.v2.json': '{"CloudSubscribe":{"version":"1.7.24"}}',
+        'plugins.v2/cloudsubscribe/__init__.py': 'class CloudSubscribe:\n    plugin_version = "1.7.24"\n',
         'plugins.v2/cloudsubscribe/requirements.txt': 'numpy>=2\n',
         'tests/test_cloud_routing.py': 'print("routing")',
         'tests/test_unified_cloudsubscribe.py': 'print("unified")',
@@ -21,13 +23,10 @@ def build(tmp_path):
         'frontend/cloudsubscribe/package.json': '{}\n',
     })
     mp = init(tmp_path/'mp', 'v3', {
-        'version.py': "FRONTEND_VERSION = 'v3.3.3'\n",
+        'version.py': "FRONTEND_VERSION = 'v3.3.6'\n",
         **{path: (HERE.parents[1] / path).read_text() for path in (
             "docker/hardened/tests/test_ai_policy.py",
-            "app/runtime/extensions/plugin/projection.py", "app/runtime/hardened.py",
-            "app/agent/llm/helper.py", "app/agent/llm/catalog.py", "app/agent/llm/provider.py",
-            "app/api/endpoints/storage.py", "app/runtime/event/contracts.py",
-            "app/schemas/event.py", "app/schemas/exports.py", "app/schemas/types.py",
+            *overlay,
         )},
         'docker/Dockerfile': 'FROM scratch\n',
         'docker/hardened/build.sh': (HERE/'build.sh').read_text(),
@@ -59,7 +58,7 @@ if args[:2]==['image','inspect'] and '--format' in args and args[args.index('--f
 if 'inspect' in args and any('org.moviepilot.cloudsubscribe.revision' in a for a in args):
     print(os.environ['MP_PLUGIN_COMMIT'])
     sys.exit(0)
-if '1.7.22' in args and os.environ['MP_PLUGIN_COMMIT'] in args:
+if '1.7.24' in args and os.environ['MP_PLUGIN_COMMIT'] in args:
     print("VERIFIED")
     sys.exit(0)
 if args[0]=='inspect':
@@ -84,9 +83,7 @@ if args[0]=='run' and '-v' in args:
 if args[0]=='build' and 'moviepilot-local:media-candidate' in args:
     import hashlib
     inputs = [a for a in args if a.startswith("MP_AI_OVERLAY_SHA256=")][0].split("=")[1].split(":")
-    paths = ["app/runtime/hardened.py", "app/agent/llm/helper.py", "app/agent/llm/catalog.py",
-             "app/agent/llm/provider.py", "app/api/endpoints/storage.py", "app/runtime/event/contracts.py",
-             "app/schemas/event.py", "app/schemas/exports.py", "app/schemas/types.py"]
+    paths = os.environ["TEST_OVERLAY"].split()
     assert inputs == [hashlib.sha256((Path(args[-1]) / "ai-overlay" / path).read_bytes()).hexdigest()
                       for path in paths]
     root=Path(args[-1])/'bundle/plugins.v2/cloudsubscribe'
@@ -96,7 +93,7 @@ if args[0]=='build' and 'moviepilot-local:media-candidate' in args:
 ''')
     docker.chmod(0o755)
     env={**os.environ,'PATH':str(bin_dir)+os.pathsep+os.environ['PATH'],
-         'TEST_DOCKER_LOG':str(log),'MP_PLUGIN_REPO':str(plugin),
+         'TEST_OVERLAY':' '.join(overlay), 'TEST_DOCKER_LOG':str(log),'MP_PLUGIN_REPO':str(plugin),
          'MP_PLUGIN_COMMIT':git(plugin,'rev-parse','HEAD'),
          'STATE_DIR':str(tmp_path/'state'),'STRM_DIR':str(tmp_path/'state/strm'),
          'LAN_BIND':'127.0.0.1'}
@@ -131,7 +128,7 @@ def test_failed_smoke_never_promotes(build):
 def test_promotion_happens_after_smoke(build):
     r,calls=run(build,'--start')
     assert r.returncode==0,r.stderr
-    smoke=next(i for i,x in enumerate(calls) if x[0]=='run' and '--network' in x)
+    smoke=next(i for i,x in enumerate(calls) if x[0]=='run' and '--tmpfs' in x)
     previous=calls.index(['tag','moviepilot-local:media','moviepilot-local:media-previous'])
     promote=calls.index(['tag','moviepilot-local:media-candidate','moviepilot-local:media'])
     start=next(i for i,x in enumerate(calls) if x[0]=='compose' and 'up' in x)

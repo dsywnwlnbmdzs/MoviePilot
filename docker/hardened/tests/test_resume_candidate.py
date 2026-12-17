@@ -73,7 +73,7 @@ def test_host_only_change_reuses_exact_image(source,tmp_path):
     r,calls=run(source,tmp_path)
     assert r.returncode == 0,r.stderr
     assert 'CANDIDATE_REUSED=YES' in r.stdout
-    smoke = next(c for c in calls if c.startswith('run '))
+    smoke = next(c for c in calls if c.startswith('run ') and '--tmpfs' in c)
     assert '--network none --user 1000:1000' in smoke
     assert '--tmpfs /moviepilot:rw,nosuid,nodev,uid=1000,gid=1000,mode=0700' in smoke
     assert '-e HOME=/moviepilot' in smoke and IMAGE in smoke

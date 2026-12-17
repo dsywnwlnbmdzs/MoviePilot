@@ -457,8 +457,12 @@ class SystemConfigKey(Enum):
     Storages = "Storages"
     # 搜索站点范围
     IndexerSites = "IndexerSites"
+    # 音乐资源搜索站点范围，留空时使用全部支持音乐的启用站点
+    MusicIndexerSites = "MusicIndexerSites"
     # 订阅站点范围
     RssSites = "RssSites"
+    # 音乐订阅站点范围，留空时使用全部支持音乐的启用站点
+    MusicRssSites = "MusicRssSites"
     # 自定义制作组/字幕组
     CustomReleaseGroups = "CustomReleaseGroups"
     # 自定义占位符
@@ -518,7 +522,7 @@ class SystemConfigKey(Enum):
     GithubAuth = "GithubAuth"
     # AI智能体外部MCP服务器配置
     AIAgentMcpServers = "AIAgentMcpServers"
-    # 四场景通知文字模板对象；仅 title/text/rich_message，省略继承默认，空字符串清空；保存必须携带 expected_revision
+    # 通知文字模板对象；键为四个通知场景、pluginMessage 或 pluginMessage:<插件ID>，值仅 title/text/rich_message，省略继承默认，空字符串清空；插件覆盖与 pluginMessage 逐字段合并；保存必须携带 expected_revision
     NotificationTemplates = "NotificationTemplates"
     # 通知中心清理时间
     NotificationClearBefore = "NotificationClearBefore"
@@ -599,6 +603,8 @@ class ContentType(str, Enum):
     OrganizeSuccess = "organizeSuccess"
     # 下载开始(添加下载任务成功)
     DownloadAdded = "downloadAdded"
+    # 声明了通知类型的插件通知，按通用插件模板及该插件的覆盖生成文字
+    PluginMessage = "pluginMessage"
 
 
 # 通知渠道
@@ -921,6 +927,16 @@ class ScrapingPolicy(NameValueEnum):
     OVERWRITE = "覆盖"
     # 质量升级
     UPGRADE = "质量升级"
+
+    @staticmethod
+    def normalize(value: object) -> object:
+        """
+        把旧设置合同的覆盖别名转为当前策略名，保留布尔配置供调用方按历史语义处理。
+
+        :param value: 持久化或待写入的策略值
+        :return: 与运行时枚举和客户端一致的策略值
+        """
+        return "overwrite" if value == "always" else value
 
 
 # 刮削目标类型

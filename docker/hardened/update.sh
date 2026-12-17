@@ -1,11 +1,19 @@
 #!/usr/bin/env bash
-# Fetch both forks and merge upstream changes in temporary local checkouts only.
-# Default: build a candidate without changing the running services.
+# Deploy the reviewed checkout by default. Live upstream merges are preview-only.
 set -euo pipefail
 export GIT_TERMINAL_PROMPT=0
-if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ "$1" != --start ]; }; then
-    echo 'Usage: update.sh [--start]' >&2
+here="$(cd -- "$(dirname -- "$0")" && pwd)"
+if [[ "${1:-}" != --with-upstream ]]; then
+    # build.sh owns the reviewed plugin, frontend and resource pins.
+    exec bash "$here/build.sh" "$@"
+fi
+shift
+if (( $# )); then
+    echo 'Usage: update.sh --with-upstream (candidate only)' >&2
     exit 2
+fi
+if [[ -n "${MP_BUILD_PROXY:-}" ]]; then
+    export http_proxy="$MP_BUILD_PROXY" https_proxy="$MP_BUILD_PROXY"
 fi
 root="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 command -v docker >/dev/null

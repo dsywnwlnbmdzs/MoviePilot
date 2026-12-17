@@ -30,6 +30,7 @@ with stub_modules(
     from app.domain.metainfo import MetaInfo
     from app.runtime.events import Event
     from app.schemas.file import FileItem
+    from app.schemas.mediaserver import RefreshMediaItem
     from app.schemas.types import (
         EventType,
         MediaSource,
@@ -164,6 +165,28 @@ def test_scraping_config_does_not_share_policy_state_between_instances(path_cont
 
     assert ScrapingPolicy.SKIP == first_config.option(ScrapingTarget.MOVIE, ScrapingMetadata.NFO).policy
     assert ScrapingPolicy.MISSINGONLY == second_config.option(ScrapingTarget.MOVIE, ScrapingMetadata.NFO).policy
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (True, ScrapingPolicy.MISSINGONLY),
+        (False, ScrapingPolicy.SKIP),
+        ("skip", ScrapingPolicy.SKIP),
+        ("missingOnly", ScrapingPolicy.MISSINGONLY),
+        ("always", ScrapingPolicy.OVERWRITE),
+        ("overwrite", ScrapingPolicy.OVERWRITE),
+        ("upgrade", ScrapingPolicy.UPGRADE),
+    ],
+)
+def test_scraping_config_compatibility(value, expected) -> None:
+    """
+    旧布尔、历史覆盖别名和原生端刮削策略均应按原意执行，省略歌词策略时保留质量升级。
+    """
+    config = ScrapingConfig({"movie_nfo": value})
+    assert config.option("movie", "nfo").policy == expected
+    assert config.option("music", "lyrics").is_upgrade
+    assert config.option("episode", "thumb").policy == ScrapingPolicy.MISSINGONLY
 
 
 def test_movie_dir_nfo_path(path_context) -> None:
@@ -378,6 +401,99 @@ def test_scrape_nfo_overwrite_exists_scrape(nfo_context) -> None:
     )
     nfo_context.media_chain.metadata_nfo.assert_called_once()
     nfo_context.media_chain._save_file.assert_called_once()
+
+
+def test_scrape_nfo_success_records_refresh(nfo_context, monkeypatch) -> None:
+    """
+    成功保存 NFO 后，在批次结束时提交对应媒体条目的刷新请求。
+    """
+    chain = nfo_context.media_chain
+    chain.scraping_policies.option.return_value = ScrapingOption(
+        "movie", "nfo", ScrapingPolicy.MISSINGONLY
+    )
+    chain.storagechain.get_file_item.return_value = None
+    nfo_context.mediainfo = MediaInfo(title="Avatar", year="2009")
+    submit = MagicMock()
+    monkeypatch.setattr(chain, "_submit_mediaserver_refresh", submit)
+
+    with chain._nfo_refresh_batch():
+        chain._scrape_nfo_generic(
+            nfo_context.fileitem, nfo_context.meta, nfo_context.mediainfo, ScrapingTarget.MOVIE
+        )
+
+    submit.assert_called_once()
+    assert submit.call_args.args[0] == [
+        RefreshMediaItem(
+            title="Avatar",
+            year="2009",
+            type=MediaType.MOVIE,
+            target_path=Path("/movies/Avatar (2009)"),
+        )
+    ]
+
+
+def test_scrape_episode_nfo_records_season_episode(nfo_context, monkeypatch) -> None:
+    """
+    单集 NFO 成功保存后，刷新项携带季集号供媒体服务器兜底定位。
+    """
+    chain = nfo_context.media_chain
+    chain.scraping_policies.option.return_value = ScrapingOption(
+        "episode", "nfo", ScrapingPolicy.MISSINGONLY
+    )
+    chain.storagechain.get_file_item.return_value = None
+    nfo_context.mediainfo = MediaInfo(title="Show", year="2026")
+    fileitem = FileItem(
+        path="/tv/Show/Season 1/S01E01.mkv", name="S01E01.mkv", type="file", storage="local"
+    )
+    parent = FileItem(path="/tv/Show/Season 1", name="Season 1", type="dir", storage="local")
+    submit = MagicMock()
+    monkeypatch.setattr(chain, "_submit_mediaserver_refresh", submit)
+
+    with chain._nfo_refresh_batch():
+        chain._scrape_nfo_generic(
+            fileitem,
+            MetaInfo("Show S01E01"),
+            nfo_context.mediainfo,
+            ScrapingTarget.EPISODE,
+            parent_fileitem=parent,
+            season_number=1,
+            episode_number=1,
+        )
+
+    submit.assert_called_once()
+    assert submit.call_args.args[0] == [
+        RefreshMediaItem(
+            title="Show",
+            year="2026",
+            type=MediaType.TV,
+            season=1,
+            episode=1,
+            target_path=Path("/tv/Show/Season 1/S01E01.mkv"),
+        )
+    ]
+
+
+def test_scrape_nfo_save_failure_skips_refresh(nfo_context, monkeypatch) -> None:
+    """
+    NFO 保存失败时不提交媒体服务器刷新请求。
+    """
+    chain = nfo_context.media_chain
+    chain.scraping_policies.option.return_value = ScrapingOption(
+        "movie", "nfo", ScrapingPolicy.MISSINGONLY
+    )
+    chain.storagechain.get_file_item.return_value = None
+    chain._save_file.side_effect = OSError("write failed")
+    nfo_context.mediainfo = MediaInfo(title="Avatar", year="2009")
+    submit = MagicMock()
+    monkeypatch.setattr(chain, "_submit_mediaserver_refresh", submit)
+
+    with chain._nfo_refresh_batch():
+        with pytest.raises(OSError):
+            chain._scrape_nfo_generic(
+                nfo_context.fileitem, nfo_context.meta, nfo_context.mediainfo, ScrapingTarget.MOVIE
+            )
+
+    submit.assert_not_called()
 
 
 def test_scrape_images_mapping(image_context) -> None:
