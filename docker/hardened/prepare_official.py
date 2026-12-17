@@ -1,6 +1,7 @@
 """Build-only adapter for a reviewed Linux amd64 MoviePilot release."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -50,9 +51,15 @@ def preflight(lock, version, frontend_sha, root, head):
     require("v" + lock["labels"]["org.opencontainers.image.version"] == version and
             lock["labels"]["org.moviepilot.frontend-digest"] == "sha256:" + frontend_sha,
             "Frontend pin is incompatible with the official image")
+    proxied = os.environ.get("MP_OFFICIAL_PROXY_PULL") == "1"
     ref = lock["image"]
+    if proxied:
+        import proxy_images
+        proxy_images.prepare(lock)
+        ref = proxy_images.local_base(lock)
     inspect = ["docker", "image", "inspect", ref]
     if subprocess.run(inspect, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
+        require(not proxied, "Imported image missing, direct pull disabled")
         subprocess.run(["docker", "pull", "--platform", "linux/amd64", ref], check=True)
     image, = json.loads(subprocess.check_output(inspect))
     check_image(image, lock)
@@ -121,7 +128,11 @@ if __name__ == "__main__":
         preflight(plan, *args)
     elif cmd == "stage":
         stage(Path(args[0]), plan, args[1:])
-        print(plan["image"])
+        if os.environ.get("MP_OFFICIAL_PROXY_PULL") == "1":
+            import proxy_images
+            print(proxy_images.local_base(plan))
+        else:
+            print(plan["image"])
     elif cmd == "apply":
         apply(Path("/"), Path("/tmp/overlay"), HERE, plan, args[0].split(":"))
     else:

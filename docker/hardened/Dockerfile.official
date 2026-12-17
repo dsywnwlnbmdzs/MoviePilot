@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1
+# Use the built-in BuildKit frontend to avoid an additional registry pull.
 ARG BASE_IMAGE
 FROM ${BASE_IMAGE}
 USER root

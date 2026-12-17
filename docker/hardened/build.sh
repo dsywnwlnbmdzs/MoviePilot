@@ -79,7 +79,15 @@ PYTHONDONTWRITEBYTECODE=1 python3 "$work/mp/docker/hardened/tests/test_ai_policy
 # Honor caller-supplied proxy variables only during builds; never add them to Compose.
 # A single explicit build proxy takes precedence over inherited proxy pairs.
 # Never pass its value in a command line, image label, or Compose configuration.
+node_image=node:22.16.0-bookworm-slim
+node_options=()
+unset MP_OFFICIAL_PROXY_PULL
 if [[ -n "${MP_BUILD_PROXY:-}" ]]; then
+    if $official; then
+        export MP_OFFICIAL_PROXY_PULL=1
+        node_options=(--pull=never)
+        node_image=moviepilot-local:node-22.16.0-63f353576d0e
+    fi
     export http_proxy="$MP_BUILD_PROXY" https_proxy="$MP_BUILD_PROXY"
     unset ALL_PROXY all_proxy MP_BUILD_PROXY
 fi
@@ -136,10 +144,10 @@ if [[ "$plugin_version" = "1.7.20" || "$plugin_version" = "1.7.21" || "$plugin_v
 fi
 # Mount the repository root: Vite writes ../../plugins.v2/cloudsubscribe/dist/assets.
 # The frontend output must survive the temporary build container.
-docker run --platform linux/amd64 --rm --user "$(id -u):$(id -g)" \
+docker run "${node_options[@]}" --platform linux/amd64 --rm --user "$(id -u):$(id -g)" \
     -e HOME=/tmp -e npm_config_cache=/tmp/npm-cache "${frontend_proxy_env[@]}" \
     -v "$work/plugin:/src" -w /src/frontend/cloudsubscribe \
-    node:22.16.0-bookworm-slim sh -euc \
+    "$node_image" sh -euc \
     'run_pnpm() {
         npx --yes pnpm@10.25.0 "$@" || {
             rc=$?

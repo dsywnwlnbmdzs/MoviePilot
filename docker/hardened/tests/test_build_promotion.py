@@ -51,7 +51,10 @@ import json,os,sys
 from pathlib import Path
 args=sys.argv[1:]
 with open(os.environ['TEST_DOCKER_LOG'],'a') as f: f.write(json.dumps(args)+'\\n')
-if args[:2]==['image','inspect'] and args[-1].startswith('ghcr.io/'):
+if args[:2]==['image','inspect'] and '--format' in args and args[-1] in ('moviepilot-local:node-22.16.0-63f353576d0e', os.getenv('TEST_LOCAL_BASE')):
+    print(os.environ['TEST_NODE_ID'] if 'node-' in args[-1] else os.environ['TEST_BASE_ID'])
+    sys.exit(0)
+if args[:2]==['image','inspect'] and (args[-1].startswith('ghcr.io/') or args[-1]==os.getenv('TEST_LOCAL_BASE')):
     print(os.environ['TEST_OFFICIAL_IMAGE'])
     sys.exit(0)
 if args[0]=='compose' and 'ps' in args:
@@ -180,12 +183,13 @@ def test_browser_prefetch_failure_stops_before_docker_build(build):
 
 
 @pytest.mark.parametrize("fail", [False, True])
-def test_official_preview_isolated_from_local_base_and_services(build, fail):
+@pytest.mark.parametrize("proxied", [False, True])
+def test_official_preview_isolated_from_local_base_and_services(build, fail, proxied):
     import json
     mp, env, _ = build
     for path in ("version.py", "pyproject.toml", "uv.lock", "docker/entrypoint.sh", "docker/update.sh",
                  "docker/hardened/Dockerfile", "docker/hardened/Dockerfile.official",
-                 "docker/hardened/prepare_official.py"):
+                 "docker/hardened/prepare_official.py", "docker/hardened/proxy_images.py"):
         (mp / path).write_bytes((HERE.parents[1] / path).read_bytes())
     git(mp, "add", ".")
     git(mp, "commit", "-qm", "fixture release")
@@ -198,12 +202,23 @@ def test_official_preview_isolated_from_local_base_and_services(build, fail):
         Id=lock["id"], Os="linux", Architecture="amd64",
         Config=dict(Entrypoint=["/usr/bin/tini", "-g", "--", "/entrypoint.sh"],
                     WorkingDir="/app", Labels=lock["labels"]))])
+    env.pop("MP_BUILD_PROXY", None)
+    if proxied:
+        env.update(MP_BUILD_PROXY="http://proxy.invalid:7890",
+                   TEST_LOCAL_BASE="moviepilot-local:official-" + lock["id"][7:23],
+                   TEST_BASE_ID=lock["id"],
+                   TEST_NODE_ID="sha256:63f353576d0e76c02b332bae8d4ed04b7a99bd6645904072043c117986ef5e7c")
     result, calls = run(build, "--official", fail=fail)
     assert (result.returncode == 0) == (not fail), result.stderr
     assert ("OFFICIAL_CANDIDATE_VERIFY=OK" in result.stdout) == (not fail)
     builds = [c for c in calls if c[0] == "build"]
     assert len(builds) == 1
-    assert "BASE_IMAGE=" + lock["image"] in builds[0]
+    assert "BASE_IMAGE=" + (env["TEST_LOCAL_BASE"] if proxied else lock["image"]) in builds[0]
+    if proxied:
+        assert any("--pull=never" in c and "moviepilot-local:node-22.16.0-63f353576d0e" in c for c in calls)
+        assert all("proxy.invalid" not in str(c) for c in calls)
     assert "moviepilot-local:official-candidate" in builds[0]
-    assert not any(c[0] in ("compose", "tag", "pull", "builder") for c in calls)
+    assert not any(c[0] in ("compose", "pull", "builder") for c in calls)
+    aliases = [c[-1] for c in calls if c[0] == "tag"]
+    assert aliases == ([env["TEST_LOCAL_BASE"], "moviepilot-local:node-22.16.0-63f353576d0e"] if proxied else [])
     assert all("moviepilot-local:base" not in c and "moviepilot-local:media-candidate" not in c for c in calls)
