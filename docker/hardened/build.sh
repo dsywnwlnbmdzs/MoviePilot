@@ -4,12 +4,14 @@ set -euo pipefail
 start=false
 published=false
 make_runtime=false
+key_only=false
 prune_build_cache=false
 resume_candidate=false
 require_cached_base=false
 for arg in "$@"; do
     case "$arg" in
         --published-base) published=true ;;
+        --runtime-key) key_only=true ;;
         --build-runtime) make_runtime=true ;;
         --start) start=true ;;
         --prune-build-cache) prune_build_cache=true ;;
@@ -108,7 +110,7 @@ fi
 # The reviewed frontend hash is tied to this MP release. Stop on upstream version changes.
 grep -Fxq "FRONTEND_VERSION = '$frontend_version'" "$work/mp/version.py"
 # Fail early on host download errors, and retain verified compressed assets.
-if ! $published; then
+if ! $published && ! $key_only; then
     python3 "$work/mp/docker/hardened/prepare_browser.py" prefetch "$work/overlay/browser-artifacts"
 fi
 git -C "$work/plugin" init -q
@@ -119,6 +121,11 @@ else
 fi
 git -C "$work/plugin" checkout --quiet --detach FETCH_HEAD
 test "$(git -C "$work/plugin" rev-parse HEAD)" = "$plugin_commit"
+if $key_only; then
+    source "$root/docker/hardened/runtime_image.sh"
+    runtime_fingerprint "$work/plugin/plugins.v2/cloudsubscribe/requirements.txt"
+    exit 0
+fi
 # Run local-only naming and signed-origin migration regressions before any frontend/image build.
 if [ -f "$work/plugin/tests/test_hardened_smart_strm.py" ]; then
     PYTHONDONTWRITEBYTECODE=1 python3 "$work/plugin/tests/test_hardened_smart_strm.py"

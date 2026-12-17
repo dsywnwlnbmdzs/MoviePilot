@@ -24,6 +24,7 @@ jobs:
       - run: uv sync --locked
       - run: uv run --locked --no-sync python -m pytest docker/hardened/tests tests/hardened -q
   candidate-image:
+    needs: hardened-tests
     if: github.repository == 'dsywnwlnbmdzs/MoviePilot'
     runs-on: ubuntu-24.04
     timeout-minutes: 75
@@ -36,13 +37,68 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Resolve runtime inputs
+        run: |
+          set -eo pipefail
+          key=$(bash docker/hardened/build.sh --runtime-key | tail -1)
+          [[ $key =~ ^[0-9a-f]{64}$ ]]
+          echo "KEY=$key" >> "$GITHUB_ENV"
+      - name: Check for an existing runtime on stable updates
+        if: github.ref == 'refs/heads/security/hardened'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          export DOCKER_CONFIG=$(mktemp -d)
+          trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          ref="$REPO:amd64-$KEY"
+          if docker manifest inspect "$ref" >/dev/null 2>"$RUNNER_TEMP/manifest.err"; then
+            docker pull --platform linux/amd64 "$ref"
+            docker tag "$ref" moviepilot-local:runtime
+            docker pull --platform linux/amd64 node:22.16.0-bookworm-slim
+            echo 'REUSE=yes' >> "$GITHUB_ENV"
+          elif ! grep -Eiq 'no such manifest|manifest unknown|not found|name unknown|denied' "$RUNNER_TEMP/manifest.err"; then
+            cat "$RUNNER_TEMP/manifest.err" >&2
+            exit 1
+          fi
       - name: Build runtime and verify local plugin layer
         run: |
           set -eo pipefail
           test "$(uname -m)" = x86_64
-          bash docker/hardened/build.sh --build-runtime
+          if [[ "$REUSE" == yes ]]; then
+            bash docker/hardened/build.sh --published-base
+          else
+            bash docker/hardened/build.sh --build-runtime
+          fi
           key=$(docker image inspect --format '{{index .Config.Labels "org.moviepilot.runtime.key"}}' moviepilot-local:runtime)
           [[ $key =~ ^[0-9a-f]{64}$ ]]
-          echo "KEY=$key" >> "$GITHUB_ENV"
+          test "$KEY" = "$key"
           docker run --rm --network none --entrypoint /bin/sh moviepilot-local:runtime -ec 'test ! -e /opt/moviepilot-plugins && test -x /opt/mp-browser/chrome'
           docker image inspect --format '{{.Id}} {{.Size}}' moviepilot-local:runtime moviepilot-local:media-candidate
+      - name: Reassemble from local runtime without rebuilding MP
+        if: env.REUSE != 'yes'
+        run: |
+          set -eo pipefail
+          bash docker/hardened/build.sh --published-base | tee "$RUNNER_TEMP/second.log"
+          grep -Fxq 'RUNTIME_CACHE=HIT' "$RUNNER_TEMP/second.log"
+          grep -Fxq 'NODE_CACHE=HIT' "$RUNNER_TEMP/second.log"
+          grep -Fxq 'CLOUDSUBSCRIBE_CANDIDATE_VERIFY=OK' "$RUNNER_TEMP/second.log"
+          ! grep -Eq 'BASE_IMAGE_BUILD=|BROWSER_ARTIFACTS_READY=|PROXY_DOWNLOAD=' "$RUNNER_TEMP/second.log"
+      - name: Publish verified runtime only to GHCR
+        if: github.ref == 'refs/heads/security/hardened' && env.REUSE != 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          export DOCKER_CONFIG=$(mktemp -d)
+          trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          ref="$REPO:amd64-$KEY"
+          docker tag moviepilot-local:runtime "$ref"
+          docker push "$ref"
+          docker manifest inspect "$ref" > "$RUNNER_TEMP/runtime.json"
+          expected=$(docker image inspect --format '{{.Id}}' moviepilot-local:runtime)
+          test "$(jq -r '.config.digest' "$RUNNER_TEMP/runtime.json")" = "$expected"
+          echo "PUBLISHED_RUNTIME=$ref"
+          echo "VERIFIED_IMAGE=$expected"

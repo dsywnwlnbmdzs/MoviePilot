@@ -3,9 +3,13 @@
 # requirements affect the reusable image. The final image has its own labels.
 runtime_fingerprint() {
     {
-        git -C "$root" ls-tree -r -z "$head" -- . \
-            ':(exclude).github/**' ':(exclude)tests/**' ':(exclude)docs/**' ':(exclude)docker/hardened/**'
-        git -C "$root" ls-tree -r -z "$head" -- docker/hardened/{Dockerfile.runtime,build_base.sh,verify_build_inputs.py,patch_python_warnings.py,prepare_browser.py,resume_candidate.sh,runtime_image.sh}
+        git -C "$root" ls-tree -r -z "$head" | python3 -c '
+import sys
+for row in sys.stdin.buffer.read().split(b"\0"):
+    if row and not row.split(b"\t", 1)[1].startswith((b".github/", b"tests/", b"docs/", b"docker/hardened/")):
+        sys.stdout.buffer.write(row + b"\0")
+' || return 1
+        git -C "$root" ls-tree -r -z "$head" -- docker/hardened/{Dockerfile.runtime,build_base.sh,verify_build_inputs.py,patch_python_warnings.py,prepare_browser.py,resume_candidate.sh,runtime_image.sh} || return 1
         printf '%s\n' linux/amd64 "$resources_commit" "$frontend_version" "$frontend_sha"
         sha256sum < "$1"
     } | sha256sum | cut -d' ' -f1
