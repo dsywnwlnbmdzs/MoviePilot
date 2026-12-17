@@ -20,11 +20,11 @@ prepare_space() {
     remove_preview moviepilot-local:official-candidate sha256:da73a1b8a6c385b6bd2ea3704c5769c13b02017579f4b333940f1b2a91c92633
     remove_preview ghcr.io/jxxghp/moviepilot@sha256:8458b71ee4988569ca0a10c52a0a05bf5d1ab53993d0aca6f2ff47d13362cd70 sha256:a37ff9d22e2c
     available="$(df -BM --output=avail "$data" | tail -1 | tr -dc '0-9')"
-    if ((available < 8192)); then
+    if [[ ${1:-} == force ]] || ((available < 8192)); then
         echo PRUNE_UNUSED_BUILD_CACHE=YES
         docker builder prune -af >/dev/null
         available="$(df -BM --output=avail "$data" | tail -1 | tr -dc '0-9')"
     fi
     echo "DOCKER_FREE_MIB=$available"
-    ((available >= 2048)) || { echo 'Insufficient disk for local plugin build.' >&2; return 1; }
+    [[ ${1:-} == force ]] || ((available >= 2048)) || { echo 'Insufficient disk for local plugin build.' >&2; return 1; }
 }

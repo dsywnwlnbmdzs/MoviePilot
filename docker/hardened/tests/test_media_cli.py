@@ -1,0 +1,107 @@
+"""Exercise the update CLI without a daemon, systemd or root."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+HERE = Path(__file__).resolve().parents[1]
+
+
+class MediaCLI(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        self.here = self.root / "docker/hardened"
+        self.here.mkdir(parents=True)
+        self.cli = self.here / "media-update.sh"
+        self.trace = self.root / "trace"
+        for name in ("media-space.sh", "media_log.py"):
+            shutil.copy(HERE / name, self.here)
+        self.cli.write_text((HERE / self.cli.name).read_text().replace(
+            "$EUID == 0", "1 == 1").replace("/var/log/mp-media-update", str(self.root / "logs"))
+            .replace("/run/lock/mp-media-update.lock", str(self.root / "lock")))
+        self.stub("git", """
+case "$1" in
+    rev-parse) if [[ "$2" == --git-path ]]; then echo proxy; else printf '%040d\\n' 1; fi ;;
+    branch) echo security/hardened ;;
+esac
+""")
+        self.stub("sudo", "exit 0")
+        self.stub("df", "printf 'Avail\\n20000M\\n'")
+        self.stub("docker", """
+case "$*" in
+    "image inspect "*":media") echo current ;;
+    "image inspect "*":media-previous") echo previous ;;
+    "info "*) echo /tmp ;;
+    "builder prune -af") echo 'https://example.test?token=abc 192.0.2.1:80' >&2; exit "${FAIL:-0}" ;;
+esac
+""")
+        self.env = dict(os.environ, PATH=str(self.bin)+":"+os.environ["PATH"],
+                        TRACE=str(self.trace), MP_BUILD_PROXY="http://proxy:8000")
+
+    def stub(self, name, script):
+        file = self.bin / name
+        file.write_text('#!/bin/bash\necho "' + name + ' $*" >> "$TRACE"\n' + script)
+        file.chmod(0o755)
+
+    def invoke(self, *args, rc=0):
+        result = subprocess.run(["bash", self.cli, *args], cwd=self.root, env=self.env,
+                                text=True, capture_output=True, timeout=8)
+        self.assertEqual(result.returncode, rc, result.stdout + result.stderr)
+        return result.stdout
+
+    def test_help_has_no_side_effects(self):
+        help_text = self.invoke()
+        for option in ("--help", "-h"):
+            self.assertEqual(self.invoke(option), help_text)
+        for command in ("update", "background", "logs", "status", "disk", "clean", "rollback"):
+            self.assertIn("--"+command, help_text)
+        for args in (("--unknown",), ("--clean", "--update"), ("--help", "x"), ("",)):
+            self.invoke(*args, rc=2)
+        self.assertFalse(self.trace.exists())
+        self.assertFalse((self.root / "logs").exists())
+
+    def test_explicit_update(self):
+        self.invoke("--update")
+        self.assertIn("--deploy ", self.trace.read_text())
+        self.assertNotIn("systemd-run", self.trace.read_text())
+        self.invoke("--background")
+        self.assertIn("systemd-run --unit=mp-media-update", self.trace.read_text())
+
+    def test_clean_without_update(self):
+        self.invoke("--clean")
+        self.assertNotIn("git ", self.trace.read_text())
+        self.invoke("--control", "--clean")
+        calls = self.trace.read_text()
+        self.assertIn("builder prune -af", calls)
+        for blocked in ("volume prune", "system prune", "compose", "image rm"):
+            self.assertNotIn(blocked, calls)
+        self.assertIn("EXIT=0", self.invoke("--control", "--status"))
+        self.env["FAIL"] = "17"
+        self.invoke("--control", "--clean", rc=17)
+        logs = self.invoke("--control", "--logs")
+        self.assertIn("EXIT=17", logs)
+        self.assertNotIn("192.0.2.1", logs)
+        self.assertNotIn("example.test", logs)
+
+    def test_rollback_restores_current_on_failure(self):
+        (self.here / "lan_binding.py").write_text("print('127.0.0.1')")
+        check = self.here / "deployment_check.py"
+        check.write_text("raise SystemExit(1)")
+        self.invoke("--control", "--rollback", rc=1)
+        calls = self.trace.read_text()
+        self.assertIn("tag previous moviepilot-local:media", calls)
+        self.assertIn("tag current moviepilot-local:media\n", calls)
+        self.assertEqual(calls.count("up -d --no-deps moviepilot"), 2)
+        check.write_text("raise SystemExit(0)")
+        self.invoke("--control", "--rollback")
+        self.assertIn("tag current moviepilot-local:media-previous", self.trace.read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()
