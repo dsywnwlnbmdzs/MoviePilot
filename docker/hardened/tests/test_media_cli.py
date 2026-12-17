@@ -73,6 +73,41 @@ esac
         self.invoke("--background")
         self.assertIn("systemd-run --unit=mp-media-update", self.trace.read_text())
 
+    def test_background_with_clean_service_environment(self):
+        # Model a system manager that rejects name-only environment entries.
+        self.stub("sudo", """
+if [[ "$1" == --preserve-env=* ]]; then shift; fi
+exec "$@"
+""")
+        self.stub("systemd-run", """
+while [[ "$1" == --* ]]; do
+    case "$1" in
+        --setenv=*=*) ;;
+        --setenv=*) echo 'Invalid environment block.' >&2; exit 1 ;;
+    esac
+    shift
+done
+exec env -i PATH="$PATH" TRACE="$TRACE" "$@"
+""")
+        (self.here / "update.sh").write_text("""
+[[ "$MP_BUILD_PROXY" == http://proxy:8000 ]] || exit 23
+echo PROXY_RESTORED
+""")
+        (self.root / "proxy").write_text("http://proxy:8000\n")
+        self.env.pop("MP_BUILD_PROXY")
+        output = self.invoke("--background")
+        self.assertIn("PROXY_RESTORED", output)
+        self.assertIn("UPDATE_SUCCESS", output)
+        for line in self.trace.read_text().splitlines():
+            if "systemd-run" in line:
+                self.assertNotIn("--setenv", line)
+                self.assertNotIn("proxy:8000", line)
+
+    def test_invalid_saved_proxy_stops_deploy_before_cleanup(self):
+        (self.root / "proxy").write_text("invalid\n")
+        self.invoke("--deploy", "0" * 39 + "1", rc=2)
+        self.assertNotIn("docker ", self.trace.read_text())
+
     def test_clean_without_update(self):
         self.invoke("--clean")
         self.assertNotIn("git ", self.trace.read_text())
