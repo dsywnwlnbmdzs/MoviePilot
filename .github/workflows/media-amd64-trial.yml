@@ -17,6 +17,7 @@ jobs:
       - name: Check Linux amd64 runner
         run: |
           test "$(uname -m)" = x86_64
+          git rev-parse HEAD
           docker version
           df -h /
       - name: Build and smoke-test media candidate
