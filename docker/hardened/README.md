@@ -82,3 +82,13 @@ Logs: EMBY302=SOURCE_CACHE_HIT, CACHE_HIT, CLIENT_PATH_8097, CDN_HEAD_FINAL, CDN
 在网盘订阅助手的「转存设置 → STRM 与元数据」开启「MP 文件管理改名、删除同步 STRM」并保存。默认关闭。需要同时更新 MP 和插件，启用分盘 STRM、生成及播放代理，并在 MP 与插件中连接同一 115 账号。若要通知 Emby，请启用媒体服务器刷新并选择对应服务。
 
 仅处理 MP 文件管理器中 115 媒体根目录下的条目。改名后在后台核对新路径、账号及文件标识。删除前需读取目标，删除大目录会增加等待时间。插件只移除已确认删除且两份索引、签名与路径均匹配的本地 STRM。清理腾空的非分类目录仍由「自动清理失效 STRM」控制。可在 MP 日志检索「文件管理」与「文件管理联动」，在插件扫描历史查看文件明细。进程重启不重放未完成事件，遇到跳过或冲突时请检查索引及本地文件。
+
+## Official image preview
+
+Run `bash docker/hardened/update.sh --official` in a clean checkout with the upstream Git history available. The preview targets Linux amd64 and writes only the candidate tag `moviepilot-local:official-candidate`. It does not promote the result, start Compose, prune caches or change the local base tag. The usual deployment command remains unchanged.
+
+The lock in `official.json` identifies the v3.3.6 GHCR platform manifest, image configuration, frontend digest, source revisions and original file hashes. A missing base requires registry access by the Docker daemon. MP_BUILD_PROXY covers Git and build processes but cannot configure daemon pulls. The first build needs room for the upstream image plus the permission changes to its writable virtual environment. Subsequent plugin builds can reuse the permission layer.
+
+The adapter checks for uncovered application changes, validates the launcher and source files, replaces the two control scripts in both locations, applies the reviewed Python inventory and removes upstream plugin packages from the derived filesystem. It shares the regular plugin bundle, browser installation and offline candidate checks. A new upstream release requires a fresh review of the lock, control paths, dependency inputs and overlay inventory.
+
+Only `OFFICIAL_CANDIDATE_VERIFY=OK` confirms completion of the preview. This check does not exercise live accounts or migrate the existing service.

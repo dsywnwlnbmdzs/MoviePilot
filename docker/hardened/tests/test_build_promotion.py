@@ -51,6 +51,9 @@ import json,os,sys
 from pathlib import Path
 args=sys.argv[1:]
 with open(os.environ['TEST_DOCKER_LOG'],'a') as f: f.write(json.dumps(args)+'\\n')
+if args[:2]==['image','inspect'] and args[-1].startswith('ghcr.io/'):
+    print(os.environ['TEST_OFFICIAL_IMAGE'])
+    sys.exit(0)
 if args[0]=='compose' and 'ps' in args:
     print(args[-1]+'-fixture')
 if args[:2]==['image','inspect'] and '--format' in args and args[args.index('--format')+1]=='{{.Id}}':
@@ -80,6 +83,10 @@ if args[0]=='run' and '-v' in args:
         p = Path(host)/output.relative_to(mount)
         p.mkdir(parents=True,exist_ok=True)
         (p/'remoteEntry.js').write_text('export default {};')
+if args[0]=='build' and 'moviepilot-local:official-candidate' in args:
+    recipe = (Path(args[-1]) / 'Dockerfile').read_text()
+    assert 'prepare_official.py apply' in recipe and 'COPY bundle/' in recipe
+    assert (Path(args[-1]) / 'official/entrypoint.sh').is_file()
 if args[0]=='build' and 'moviepilot-local:media-candidate' in args:
     import hashlib
     inputs = [a for a in args if a.startswith("MP_AI_OVERLAY_SHA256=")][0].split("=")[1].split(":")
@@ -170,3 +177,33 @@ def test_browser_prefetch_failure_stops_before_docker_build(build):
     r,calls=run(build)
     assert r.returncode != 0
     assert not any(x[0] in ('build','run','tag','compose') for x in calls)
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_official_preview_isolated_from_local_base_and_services(build, fail):
+    import json
+    mp, env, _ = build
+    for path in ("version.py", "pyproject.toml", "uv.lock", "docker/entrypoint.sh", "docker/update.sh",
+                 "docker/hardened/Dockerfile", "docker/hardened/Dockerfile.official",
+                 "docker/hardened/prepare_official.py"):
+        (mp / path).write_bytes((HERE.parents[1] / path).read_bytes())
+    git(mp, "add", ".")
+    git(mp, "commit", "-qm", "fixture release")
+    lock = json.loads((HERE / "official.json").read_text())
+    lock["labels"]["org.moviepilot.source-revision"] = git(mp, "rev-parse", "HEAD")
+    (mp / "docker/hardened/official.json").write_text(json.dumps(lock))
+    git(mp, "add", ".")
+    git(mp, "commit", "-qm", "pin fixture release")
+    env["TEST_OFFICIAL_IMAGE"] = json.dumps([dict(
+        Id=lock["id"], Os="linux", Architecture="amd64",
+        Config=dict(Entrypoint=["/usr/bin/tini", "-g", "--", "/entrypoint.sh"],
+                    WorkingDir="/app", Labels=lock["labels"]))])
+    result, calls = run(build, "--official", fail=fail)
+    assert (result.returncode == 0) == (not fail), result.stderr
+    assert ("OFFICIAL_CANDIDATE_VERIFY=OK" in result.stdout) == (not fail)
+    builds = [c for c in calls if c[0] == "build"]
+    assert len(builds) == 1
+    assert "BASE_IMAGE=" + lock["image"] in builds[0]
+    assert "moviepilot-local:official-candidate" in builds[0]
+    assert not any(c[0] in ("compose", "tag", "pull", "builder") for c in calls)
+    assert all("moviepilot-local:base" not in c and "moviepilot-local:media-candidate" not in c for c in calls)

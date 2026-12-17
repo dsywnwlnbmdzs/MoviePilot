@@ -1,0 +1,13 @@
+# syntax=docker/dockerfile:1
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+USER root
+# Seal the upstream writable virtualenv once, independently of plugin changes.
+RUN --network=none --mount=type=bind,source=verify_build_inputs.py,target=/tmp/check.py,readonly \
+    /opt/venv/bin/python -IB /tmp/check.py seal-permissions /opt/venv
+ARG MP_AI_OVERLAY_SHA256
+RUN --network=none --mount=type=bind,source=official,target=/tmp/official,readonly \
+    --mount=type=bind,source=ai-overlay,target=/tmp/overlay,readonly \
+    bash -n /tmp/official/entrypoint.sh && bash -n /tmp/official/update.sh \
+    && /opt/venv/bin/python -IB /tmp/official/prepare_official.py apply "$MP_AI_OVERLAY_SHA256"
+ARG CLOUDSUBSCRIBE_COMMIT

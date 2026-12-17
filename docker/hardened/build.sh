@@ -2,18 +2,24 @@
 # Build the local media image; start only when explicitly requested.
 set -euo pipefail
 start=false
+official=false
 prune_build_cache=false
 resume_candidate=false
 require_cached_base=false
 for arg in "$@"; do
     case "$arg" in
+        --official) official=true ;;
         --start) start=true ;;
         --prune-build-cache) prune_build_cache=true ;;
         --resume-candidate) resume_candidate=true ;;
         --require-cached-base) require_cached_base=true ;;
-        *) echo "Usage: build.sh [--start] [--prune-build-cache] [--require-cached-base] [--resume-candidate]" >&2; exit 2 ;;
+        *) echo "Usage: build.sh --official | [--start] [--prune-build-cache] [--require-cached-base] [--resume-candidate]" >&2; exit 2 ;;
     esac
 done
+if $official && { $start || $prune_build_cache || $require_cached_base || $resume_candidate; }; then
+    echo 'Official preview cannot start, resume, prune or use the local base.' >&2
+    exit 2
+fi
 if $resume_candidate && { $prune_build_cache || $require_cached_base; }; then
     echo 'Resume does not need build or cache options.' >&2
     exit 2
@@ -32,6 +38,9 @@ frontend_sha="${MP_FRONTEND_SHA256:-3c9bc62f05c9a1aebee7b8d91bc5ff5cbf4ddc1dc52e
 frontend_version="${MP_FRONTEND_VERSION:-v3.3.6}"
 compose_file="${MP_DEPLOY_COMPOSE:-$root/docker/hardened/compose.yaml}"
 candidate="moviepilot-local:media-candidate"
+if $official; then
+    candidate="moviepilot-local:official-candidate"
+fi
 if ! [[ "$plugin_commit" =~ ^[0-9a-f]{40}$ && "$plugin_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$resources_commit" =~ ^[0-9a-f]{40}$ && "$frontend_sha" =~ ^[0-9a-f]{64}$ && "$frontend_version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-\.][A-Za-z0-9.\-]+)?$ ]]; then
     echo 'Invalid build source pins.' >&2
     exit 1
@@ -99,6 +108,9 @@ PY
 fi
 # The reviewed frontend hash is tied to this MP release. Stop on upstream version changes.
 grep -Fxq "FRONTEND_VERSION = '$frontend_version'" "$work/mp/version.py"
+if $official; then
+    python3 "$work/mp/docker/hardened/prepare_official.py" preflight "$frontend_version" "$frontend_sha" "$root" "$head"
+fi
 # Fail early on host download errors, and retain verified compressed assets.
 python3 "$work/mp/docker/hardened/prepare_browser.py" prefetch "$work/overlay/browser-artifacts"
 git -C "$work/plugin" init -q
@@ -165,9 +177,14 @@ done
 ai_sha="$(ai_overlay_hashes "$head")"
 cp "$work/mp/docker/hardened/verify_build_inputs.py" "$work/mp/docker/hardened/prepare_browser.py" \
     "$work/mp/docker/hardened/patch_python_warnings.py" "$work/overlay/"
-source "$work/mp/docker/hardened/build_base.sh"
-build_local_base
-docker build --platform linux/amd64 "${build_proxy_args[@]}" --build-arg BASE_IMAGE=moviepilot-local:base \
+if $official; then
+    base_image="$(python3 "$work/mp/docker/hardened/prepare_official.py" stage "$work/overlay" "${ai_overlay_paths[@]}")"
+else
+    source "$work/mp/docker/hardened/build_base.sh"
+    build_local_base
+    base_image=moviepilot-local:base
+fi
+docker build --platform linux/amd64 "${build_proxy_args[@]}" --build-arg "BASE_IMAGE=$base_image" \
     --build-arg CLOUDSUBSCRIBE_COMMIT="$plugin_commit" \
     --build-arg MP_AI_OVERLAY_SHA256="$ai_sha" \
     --label "org.opencontainers.image.revision=$head" \
@@ -178,6 +195,11 @@ fi
 # Check the actual image offline before starting any persistent service.
 check_candidate_image
 python3 "$root/docker/hardened/deployment_check.py" verify-candidate "$candidate" "$plugin_commit" "$plugin_version"
+if $official; then
+    echo 'OFFICIAL_CANDIDATE_VERIFY=OK'
+    echo 'OFFICIAL_PREVIEW=COMPLETE (services unchanged)'
+    exit 0
+fi
 echo "LOCAL_MEDIA_IMAGE_BUILD=OK"
 if $start; then
     # Separate fresh defaults: never migrate, remove or chmod old installations.
