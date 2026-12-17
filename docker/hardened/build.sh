@@ -25,7 +25,7 @@ fi
 export DOCKER_BUILDKIT=1 GIT_TERMINAL_PROMPT=0
 root="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 head="$(git -C "$root" rev-parse HEAD)"
-plugin_commit="${MP_PLUGIN_COMMIT:-e40c4fb4edf0f2efc96292be9f3391f619813ab9}"
+plugin_commit="${MP_PLUGIN_COMMIT:-bdeb45730b8822d188d760280f55b70db446ac1a}"
 plugin_version="${MP_PLUGIN_VERSION:-1.7.24}"
 resources_commit="${MP_RESOURCES_COMMIT:-f70966208477f0850a901c775747df3327ace7b8}"
 frontend_sha="${MP_FRONTEND_SHA256:-88bd86659cde3a97e2f0764e67abcfbdff1f0cbee2dc36432e7f7af0d2496181}"
