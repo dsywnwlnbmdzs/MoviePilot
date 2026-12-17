@@ -1,0 +1,28 @@
+name: Media image trial (Linux x64)
+on:
+  push:
+    branches: [ci/media-amd64-a0a654619]
+permissions:
+  contents: read
+jobs:
+  candidate:
+    if: github.repository == 'dsywnwlnbmdzs/MoviePilot'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: a0a6546199a13a4b4647d081dad972c29a053af0
+          persist-credentials: false
+      - name: Check Linux amd64 runner
+        run: |
+          test "$(uname -m)" = x86_64
+          docker version
+          df -h /
+      - name: Build and smoke-test media candidate
+        run: bash docker/hardened/update.sh
+      - name: Verify image platform and report size
+        run: |
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' moviepilot-local:media-candidate)" = linux/amd64
+          docker image inspect --format 'IMAGE={{.Id}} BYTES={{.Size}}' moviepilot-local:media-candidate
+          echo CANDIDATE_ONLY_NO_DEPLOYMENT=YES
