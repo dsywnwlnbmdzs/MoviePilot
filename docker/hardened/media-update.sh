@@ -34,6 +34,15 @@ esac
 here="$(cd -- "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
 cd "$root"
+
+load_proxy() {
+    local proxy_file="$1"
+    [[ -f "$proxy_file" && ! -L "$proxy_file" && -s "$proxy_file" ]] || { echo 'Set MP_BUILD_PROXY on first use.' >&2; exit 2; }
+    read -r MP_BUILD_PROXY < "$proxy_file"
+    [[ "$MP_BUILD_PROXY" =~ ^https?://[a-zA-Z0-9.-]+:[0-9]{1,5}$ ]] || { echo INVALID_SAVED_PROXY >&2; exit 2; }
+    export MP_BUILD_PROXY
+}
+
 if [[ "$1" == --update || "$1" == --background ]]; then
     export NO_PROXY=localhost,127.0.0.1,::1,emby,moviepilot
     export no_proxy="$NO_PROXY"
@@ -42,10 +51,8 @@ if [[ "$1" == --update || "$1" == --background ]]; then
         [[ "$MP_BUILD_PROXY" =~ ^https?://[a-zA-Z0-9.-]+:[0-9]{1,5}$ ]] || exit 2
         (umask 077; printf '%s\n' "$MP_BUILD_PROXY" > "$proxy_file")
     fi
-    [[ -s "$proxy_file" ]] || { echo 'Set MP_BUILD_PROXY on first use.' >&2; exit 2; }
-    read -r MP_BUILD_PROXY < "$proxy_file"
-    [[ "$MP_BUILD_PROXY" =~ ^https?://[a-zA-Z0-9.-]+:[0-9]{1,5}$ ]] || exit 2
-    export MP_BUILD_PROXY GIT_TERMINAL_PROMPT=0
+    load_proxy "$proxy_file"
+    export GIT_TERMINAL_PROMPT=0
     [[ $(git branch --show-current) == security/hardened ]] || { echo WRONG_BRANCH >&2; exit 1; }
     git diff --quiet HEAD -- || { echo LOCAL_CHANGES >&2; exit 1; }
     git -c http.proxy="$MP_BUILD_PROXY" -c http.version=HTTP/1.1 fetch --no-tags origin security/hardened
@@ -53,19 +60,20 @@ if [[ "$1" == --update || "$1" == --background ]]; then
     git merge-base --is-ancestor HEAD "$target" || { echo NOT_FAST_FORWARD >&2; exit 1; }
     git merge --ff-only "$target"
     if [[ "$1" == --background ]]; then
-        sudo --preserve-env=MP_BUILD_PROXY systemd-run --unit=mp-media-update --collect \
-            --working-directory="$root" --setenv=MP_BUILD_PROXY \
+        sudo systemd-run --unit=mp-media-update --collect \
+            --working-directory="$root" \
             /bin/bash "$here/media-update.sh" --deploy "$target"
         echo '后台任务已提交，使用 --status 或 --logs 查看结果。'
         exit 0
     fi
-    exec sudo --preserve-env=MP_BUILD_PROXY bash "$here/media-update.sh" --deploy "$target"
+    exec sudo bash "$here/media-update.sh" --deploy "$target"
 fi
 if [[ "$1" != --deploy && "$1" != --control ]]; then
     exec sudo bash "$here/media-update.sh" --control "$1"
 fi
 
 log_dir=/var/log/mp-media-update
+scratch=/var/cache/mp-media-update
 lock=/run/lock/mp-media-update.lock
 if [[ "$1" == --control ]]; then
     case "$2" in
@@ -120,22 +128,40 @@ rollback_image() {
     fi
 }
 
+# The same flock protects clean, foreground and systemd operations. Only
+# remove our own temporary trees. Do not scan unrelated /tmp directories.
+clean_scratch() {
+    local dir
+    [[ ! -L "$scratch" ]] || return 1
+    install -d -m 0700 "$scratch"
+    for dir in "$scratch"/run-????????; do
+        [[ -d "$dir" && ! -L "$dir" && -O "$dir" ]] || continue
+        rm -rf --one-file-system -- "$dir"
+        echo STALE_UPDATE_TEMP_REMOVED=YES
+    done
+}
+
 perform_operation() {
     if [[ "$1" == --control ]]; then
         case "$2" in
-            --clean) prepare_space force ;;
+            --clean) clean_scratch; prepare_space force ;;
             --rollback) rollback_image ;;
         esac
         return
     fi
-    [[ -n "${MP_BUILD_PROXY:-}" ]] || exit 2
     export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$root"
     export GIT_CONFIG_KEY_1=http.version GIT_CONFIG_VALUE_1=HTTP/1.1
     [[ $(git rev-parse HEAD) == "$2" ]] && git diff --quiet HEAD -- || exit 1
+    # Read the saved value inside the service, even with an empty environment.
+    load_proxy "$(git rev-parse --git-path mp-media-proxy)"
     unset MP_PLUGIN_REPO MP_PLUGIN_COMMIT MP_PLUGIN_VERSION MP_FRONTEND_VERSION MP_RESOURCES_COMMIT MP_FRONTEND_SHA256
     export NO_PROXY=localhost,127.0.0.1,::1,emby,moviepilot
     export no_proxy="$NO_PROXY"
+    clean_scratch
     prepare_space
+    TMPDIR="$(mktemp -d "$scratch/run-XXXXXXXX")"
+    export TMPDIR
+    trap 'rm -rf --one-file-system -- "$TMPDIR"' EXIT
     old_previous="$(image_id moviepilot-local:media-previous)"
     bash "$here/update.sh" --published-base --start
     # A replaced rollback image may now be dangling. Never force-remove tagged or in-use images.

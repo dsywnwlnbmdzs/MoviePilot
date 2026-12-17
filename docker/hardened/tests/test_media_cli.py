@@ -24,6 +24,7 @@ class MediaCLI(unittest.TestCase):
             shutil.copy(HERE / name, self.here)
         self.cli.write_text((HERE / self.cli.name).read_text().replace(
             "$EUID == 0", "1 == 1").replace("/var/log/mp-media-update", str(self.root / "logs"))
+            .replace("/var/cache/mp-media-update", str(self.root / "scratch"))
             .replace("/run/lock/mp-media-update.lock", str(self.root / "lock")))
         self.stub("git", """
 case "$1" in
@@ -72,6 +73,58 @@ esac
         self.assertNotIn("systemd-run", self.trace.read_text())
         self.invoke("--background")
         self.assertIn("systemd-run --unit=mp-media-update", self.trace.read_text())
+
+    def test_background_with_clean_service_environment(self):
+        # Model a system manager that rejects name-only environment entries.
+        self.stub("sudo", """
+if [[ "$1" == --preserve-env=* ]]; then shift; fi
+exec "$@"
+""")
+        self.stub("systemd-run", """
+while [[ "$1" == --* ]]; do
+    case "$1" in
+        --setenv=*=*) ;;
+        --setenv=*) echo 'Invalid environment block.' >&2; exit 1 ;;
+    esac
+    shift
+done
+exec env -i PATH="$PATH" TRACE="$TRACE" "$@"
+""")
+        (self.here / "update.sh").write_text("""
+[[ "$MP_BUILD_PROXY" == http://proxy:8000 ]] || exit 23
+echo PROXY_RESTORED
+""")
+        (self.root / "proxy").write_text("http://proxy:8000\n")
+        self.env.pop("MP_BUILD_PROXY")
+        output = self.invoke("--background")
+        self.assertIn("PROXY_RESTORED", output)
+        self.assertIn("UPDATE_SUCCESS", output)
+        for line in self.trace.read_text().splitlines():
+            if "systemd-run" in line:
+                self.assertNotIn("--setenv", line)
+                self.assertNotIn("proxy:8000", line)
+
+    def test_invalid_saved_proxy_stops_deploy_before_cleanup(self):
+        (self.root / "proxy").write_text("invalid\n")
+        self.invoke("--deploy", "0" * 39 + "1", rc=2)
+        self.assertNotIn("docker ", self.trace.read_text())
+
+    def test_interrupted_download_and_stale_scratch(self):
+        (self.root / "proxy").write_text("http://proxy:8000\n")
+        (self.here / "update.sh").write_text('touch "$TMPDIR/part" "$TMPDIR/image.tar"\nexit 130\n')
+        self.invoke("--deploy", "0" * 39 + "1", rc=130)
+        scratch = self.root / "scratch"
+        self.assertEqual(list(scratch.iterdir()), [])
+        stale = scratch / "run-abcdefgh"
+        stale.mkdir()
+        (stale / "image.tar").touch()
+        keep = scratch / "unrelated"
+        keep.mkdir()
+        (scratch / "run-12345678").symlink_to(keep)
+        self.invoke("--control", "--clean")
+        self.assertFalse(stale.exists())
+        self.assertTrue(keep.is_dir())
+        self.assertTrue((scratch / "run-12345678").is_symlink())
 
     def test_clean_without_update(self):
         self.invoke("--clean")
