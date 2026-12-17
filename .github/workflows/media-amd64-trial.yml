@@ -21,6 +21,8 @@ jobs:
           docker version
           df -h /
       - name: Build and smoke-test media candidate
+        env:
+          MP_FRONTEND_SHA256: 25ffc5bbeb087f758be02c01f65a5907d2d8c1cf6e0340454ad039e43952bc51
         run: bash docker/hardened/update.sh
       - name: Verify image platform and report size
         run: |
