@@ -57,10 +57,15 @@ def setup(tmp_path):
     mp = fork(base_mp, tmp_path/'mp-fork')
     plugin = fork(base_plugin, tmp_path/'plugin-fork')
     commit(plugin, 'patch.txt', 'plugin patch\n')
+    commit(plugin, 'package.v2.json', json.dumps({'CloudSubscribe': {'version':'1.7.24'}}))
     scriptdir = mp/'docker/hardened'; scriptdir.mkdir(parents=True)
     (scriptdir/'update.sh').write_bytes((HERE/'update.sh').read_bytes())
     (scriptdir/'build.sh').write_text('''#!/usr/bin/env bash
 set -euo pipefail
+if [[ -z "${MP_PLUGIN_REPO:-}" ]]; then
+    printf 'stable %s\\n' "$*" > "$TEST_LOG"
+    exit 0
+fi
 [ -f "$(git rev-parse --show-toplevel)/patch.txt" ]
 [ -f "$MP_PLUGIN_REPO/patch.txt" ]
 [ -f "$MP_PLUGIN_REPO/upstream.txt" ]
@@ -87,7 +92,7 @@ def run(setup, *args):
 def test_local_merges_keep_fork_unchanged(setup):
     mp, _, plugin, resources, log, _ = setup
     heads = git(mp, 'rev-parse', 'HEAD'), git(plugin, 'rev-parse', 'HEAD')
-    result=run(setup)
+    result=run(setup,'--with-upstream')
     assert result.returncode == 0, result.stderr
     assert 'PLUGIN_SOURCE_REF=security/hardened' in result.stdout
     assert 'PLUGIN_STABLE_SHA=' in result.stdout
@@ -101,7 +106,7 @@ def test_conflict_never_builds(setup):
     mp, upstream, _, _, log, _ = setup
     commit(mp, 'shared.txt', 'fork\n')
     commit(upstream, 'shared.txt', 'upstream\n')
-    result=run(setup, '--start')
+    result=run(setup, '--with-upstream')
     assert result.returncode != 0 and 'UPSTREAM_MERGE_CONFLICT=YES' in result.stderr
     assert not log.exists()
 
@@ -109,12 +114,21 @@ def test_conflict_never_builds(setup):
 def test_missing_frontend_digest_fails(setup):
     *_, log, env = setup
     env['BAD_DIGEST']='1'
-    assert run(setup).returncode != 0
+    assert run(setup, '--with-upstream').returncode != 0
     assert not log.exists()
 
 
-def test_start_forwarded(setup):
-    *_, log, env = setup
-    result=run(setup,'--start')
+@pytest.mark.parametrize("args", [(), ("--start",), ("--require-cached-base", "--start")])
+def test_stable_forwards_build_options_without_merging(setup, args):
+    mp, upstream, _, _, log, _ = setup
+    commit(mp, "shared.txt", "local")
+    commit(upstream, "shared.txt", "upstream")
+    result = run(setup, *args)
     assert result.returncode == 0, result.stderr
-    assert log.read_text().splitlines()[-1] == '--start'
+    assert log.read_text().strip() == ("stable " + " ".join(args)).strip()
+    assert "UPSTREAM_MERGED_BRANCH" not in result.stdout
+
+
+def test_upstream_preview_cannot_start(setup):
+    assert run(setup, "--with-upstream", "--start").returncode == 2
+    assert not setup[4].exists()

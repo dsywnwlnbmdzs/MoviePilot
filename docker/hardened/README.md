@@ -25,9 +25,11 @@ fully PT-free or externally isolated runtime. Host egress enforcement, live
 MP/Emby/cloud tests and real upstream candidate rebuilds remain outstanding.
 Do not deploy as a production release yet.
 
-## Local upstream updates (no GitHub Actions)
+## Stable updates
 
-`sudo bash docker/hardened/update.sh` fetches both hardened forks and their upstream branches into temporary local checkouts. It merges upstream without writing either remote or changing the original checkout, pins the frontend release digest and resource commit, and builds only `moviepilot-local:media-candidate`. A conflict, missing checksum, or failed build/smoke check stops before promotion. `--start` explicitly permits tagging and starting the candidate after the offline check; it retains the previous image tag and uses the original Compose file. Keep the original deployment environment settings when starting. This is not an automatic rollback of application databases or a guarantee of upstream compatibility. Review and test the upstream changes before using `--start` in production. No new workflow, registry publishing, or automatic deployment is configured.
+Fast-forward the local security/hardened checkout, then run `sudo bash docker/hardened/update.sh --start`. The checked-in build pins select CloudSubscribe, the frontend digest and the resources revision. Compatible local bases are reused automatically. Add `--require-cached-base` to stop before any rebuild if the existing base is incompatible. The new base for v3.3.6 includes pypinyin.
+
+Use `bash docker/hardened/update.sh --with-upstream` only to build a preview in temporary checkouts. This mode rejects startup options. Merge reviewed upstream changes through GitHub and update build pins before deployment.
 
 Local regression: 7 passed using actual temporary Git repositories and simulated Docker/curl commands. Real Docker build and live upstream integration remain unverified.
 

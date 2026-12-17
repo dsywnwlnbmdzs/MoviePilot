@@ -22,7 +22,9 @@
       "app.application": 0,
       "app.chain": 0
     },
-    "edges": [],
+    "edge_count": 11563,
+  "edge_sha256": "d34eeb58482d50d907947914457d2c158bade7dc9cacd7b0ed3fd2ceef607221",
+  "edges": [],
     "scope": {
       "imported_symbols": false,
       "parent_package_expansion": false,
@@ -968,8 +970,8 @@
       "runtime_only": true
     }
   },
-  "edge_count": 11561,
-  "edge_sha256": "2327deda24a4315cf423fd7d33ee0b10019479af0ef5c4c2b4f7249773f82733",
+  "edge_count": 11563,
+  "edge_sha256": "d34eeb58482d50d907947914457d2c158bade7dc9cacd7b0ed3fd2ceef607221",
   "edges": [
     "app -> app.foundation",
     "app -> app.foundation.environment",
@@ -3421,7 +3423,9 @@
     "app.api.endpoints.storage -> app.foundation",
     "app.api.endpoints.storage -> app.foundation.text",
     "app.api.endpoints.storage -> app.runtime",
+    "app.api.endpoints.storage -> app.runtime.events",
     "app.api.endpoints.storage -> app.runtime.localization",
+    "app.api.endpoints.storage -> app.runtime.log",
     "app.api.endpoints.storage -> app.runtime.progress",
     "app.api.endpoints.storage -> app.schemas",
     "app.api.endpoints.storage -> app.schemas.common",

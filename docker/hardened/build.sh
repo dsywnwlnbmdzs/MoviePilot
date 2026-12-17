@@ -25,11 +25,11 @@ fi
 export DOCKER_BUILDKIT=1 GIT_TERMINAL_PROMPT=0
 root="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 head="$(git -C "$root" rev-parse HEAD)"
-plugin_commit="${MP_PLUGIN_COMMIT:-bdeb45730b8822d188d760280f55b70db446ac1a}"
+plugin_commit="${MP_PLUGIN_COMMIT:-d5bfce7d73560d145cc52693f28d53a83259dad4}"
 plugin_version="${MP_PLUGIN_VERSION:-1.7.24}"
 resources_commit="${MP_RESOURCES_COMMIT:-f70966208477f0850a901c775747df3327ace7b8}"
-frontend_sha="${MP_FRONTEND_SHA256:-88bd86659cde3a97e2f0764e67abcfbdff1f0cbee2dc36432e7f7af0d2496181}"
-frontend_version="${MP_FRONTEND_VERSION:-v3.3.3}"
+frontend_sha="${MP_FRONTEND_SHA256:-3c9bc62f05c9a1aebee7b8d91bc5ff5cbf4ddc1dc52e46c1c2665031b967cb77}"
+frontend_version="${MP_FRONTEND_VERSION:-v3.3.6}"
 compose_file="${MP_DEPLOY_COMPOSE:-$root/docker/hardened/compose.yaml}"
 candidate="moviepilot-local:media-candidate"
 if ! [[ "$plugin_commit" =~ ^[0-9a-f]{40}$ && "$plugin_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$resources_commit" =~ ^[0-9a-f]{40}$ && "$frontend_sha" =~ ^[0-9a-f]{64}$ && "$frontend_version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-\.][A-Za-z0-9.\-]+)?$ ]]; then
