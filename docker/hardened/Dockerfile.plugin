@@ -1,0 +1,11 @@
+# Use Docker's built-in frontend. Local assembly needs no registry or pip.
+ARG BASE_IMAGE=moviepilot-local:runtime
+FROM ${BASE_IMAGE}
+USER root
+ARG CLOUDSUBSCRIBE_COMMIT
+COPY bundle/ /opt/moviepilot-plugins/
+RUN --network=none --mount=type=bind,source=verify_build_inputs.py,target=/tmp/check.py,readonly \
+    /opt/venv/bin/python -IB -c 'from pathlib import Path; import sys; sys.exit(Path("/opt/mp-deps/requirements.txt").read_bytes() != Path("/opt/moviepilot-plugins/plugins.v2/cloudsubscribe/requirements.txt").read_bytes())' \
+    && /opt/venv/bin/python -IB /tmp/check.py bundle /opt/moviepilot-plugins "${CLOUDSUBSCRIBE_COMMIT}" \
+    && cp /opt/mp-deps/plugin-wheels.lock /opt/moviepilot-plugins/plugin-wheels.lock \
+    && /opt/venv/bin/python -IB /tmp/check.py seal-permissions /opt/moviepilot-plugins
