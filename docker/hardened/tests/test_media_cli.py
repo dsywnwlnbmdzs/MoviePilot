@@ -74,6 +74,54 @@ esac
         self.invoke("--background")
         self.assertIn("systemd-run --unit=mp-media-update", self.trace.read_text())
 
+    def test_self_update_runs_new_script_once(self):
+        # Use Git itself to replace the running script, with no network or sudo.
+        git = shutil.which("git")
+        self.assertIsNotNone(git)
+        remote = self.root / "origin"
+        remote.mkdir()
+
+        def run_git(directory, *args):
+            return subprocess.run([git, "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                                   "-C", directory, *args], check=True, capture_output=True,
+                                  text=True).stdout.strip()
+
+        run_git(remote, "init", "-b", "security/hardened")
+        entry = remote / "docker/hardened/media-update.sh"
+        entry.parent.mkdir(parents=True)
+        source = self.cli.read_text()
+        entry.write_text(source)
+        run_git(remote, "add", ".")
+        run_git(remote, "commit", "-m", "initial script")
+        work = self.root / "checkout"
+        run_git(self.root, "clone", str(remote), str(work))
+        self.cli = work / "docker/hardened/media-update.sh"
+        self.env["REAL_GIT"] = git
+        self.stub("git", 'exec "$REAL_GIT" "$@"')
+        for mode in ("--background", "--update"):
+            with self.subTest(mode=mode):
+                # The new launcher must handle this invocation, not just the next one.
+                marker = "NEW_LAUNCHER=" + mode
+                entry.write_text(source.replace("sudo systemd-run", "echo " + marker + "\n        sudo systemd-run")
+                                 .replace("exec sudo bash", "echo " + marker + "\n    exec sudo bash"))
+                run_git(remote, "commit", "-am", marker)
+                target = run_git(remote, "rev-parse", "HEAD")
+                self.trace.write_text("")
+                output = self.invoke(mode)
+                self.assertEqual(output.count(marker), 1)
+                trace = self.trace.read_text()
+                self.assertEqual(trace.count(" fetch --no-tags "), 1)
+                self.assertEqual(trace.count("git merge --ff-only"), 1)
+                self.assertEqual(trace.count("--deploy " + target), 1)
+                self.assertEqual("systemd-run" in trace, mode == "--background")
+                self.assertEqual(run_git(work, "rev-parse", "HEAD"), target)
+
+    def test_after_sync_rejects_wrong_target_or_mode(self):
+        self.invoke("--after-sync", "--update", "f" * 40, rc=1)
+        self.invoke("--after-sync", "--clean", "0" * 39 + "1", rc=2)
+        self.assertNotIn("sudo", self.trace.read_text())
+        self.assertNotIn(" fetch ", self.trace.read_text())
+
     def test_background_with_clean_service_environment(self):
         # Model a system manager that rejects name-only environment entries.
         self.stub("sudo", """

@@ -21,6 +21,7 @@ HELP
 
 if (( $# == 0 )); then usage; exit 0; fi
 case "$1" in
+    --after-sync) [[ $# == 3 && ( "$2" == --update || "$2" == --background ) && "$3" =~ ^[a-f0-9]{40}$ ]] || exit 2 ;;
     --deploy) [[ $# == 2 && $EUID == 0 && "$2" =~ ^[a-f0-9]{40}$ ]] || exit 2 ;;
     --control) [[ $# == 2 && $EUID == 0 && "$2" =~ ^--(logs|status|disk|clean|rollback)$ ]] || exit 2 ;;
     *) if (( $# != 1 )); then usage >&2; exit 2; fi
@@ -59,6 +60,17 @@ if [[ "$1" == --update || "$1" == --background ]]; then
     target=$(git rev-parse FETCH_HEAD)
     git merge-base --is-ancestor HEAD "$target" || { echo NOT_FAST_FORWARD >&2; exit 1; }
     git merge --ff-only "$target"
+    # Bash has already parsed this entire block. Replace it before dispatching
+    # either mode, even when the fast-forward changed the launcher itself.
+    exec /bin/bash "$here/media-update.sh" --after-sync "$1" "$target"
+fi
+
+if [[ "$1" == --after-sync ]]; then
+    shift
+    target="$2"
+    [[ $(git branch --show-current) == security/hardened && $(git rev-parse HEAD) == "$target" ]] ||
+        { echo CHECKOUT_CHANGED >&2; exit 1; }
+    git diff --quiet HEAD -- || { echo LOCAL_CHANGES >&2; exit 1; }
     if [[ "$1" == --background ]]; then
         sudo systemd-run --unit=mp-media-update --collect \
             --working-directory="$root" \
