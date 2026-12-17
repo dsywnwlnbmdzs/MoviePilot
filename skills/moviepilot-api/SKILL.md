@@ -1,6 +1,6 @@
 ---
 name: moviepilot-api
-version: 85
+version: 88
 description: >-
   Use this skill for MoviePilot product operations such as media search, torrent
   search, downloads, subscriptions, library checks, sites, storage, workflows,
@@ -73,12 +73,20 @@ and paths. Other providers keep their original URLs. Use the returned image URLs
 
 When `config.system.update` changes `NotificationTemplates`, pass the `revision`
 returned by the read as `expected_revision`. The value remains one mapping of
-four scenes to objects allowing only string fields `title`, `text`, and
-`rich_message`. Custom rich text always uses restricted Telegram Rich HTML;
+template keys to objects allowing only string fields `title`, `text`, and
+`rich_message`. Keys are the four scenes, `pluginMessage` for all plugin
+notifications, and `pluginMessage:<PluginId>` for one source plugin. A plugin
+override is merged field by field over `pluginMessage`; overrides without fields
+are dropped and the mapping holds at most 128 keys. Plugin templates apply only
+to notifications sent with a notice type and read the `notice` variable.
+`GET /system/notification/template/plugin/types` lists plugins that declare
+notice types, whether each has an override, and `orphans` whose plugin is not
+loaded or declares no notice types (such an override may still apply). Custom rich text always uses restricted Telegram Rich HTML;
 inherited business Markdown retains its internal format. No format discriminator
 is accepted or returned in public template configuration, defaults, preview, or test.
-Other channels use ordinary text. HTML variables
-are autoescaped; `safe`, arbitrary attributes, and non-http(s) links are rejected.
+Other channels use ordinary text. HTML variables are autoescaped by default.
+Use `safe` only on trusted markup, never on external titles, descriptions or links.
+The final HTML must still pass tag, attribute, HTTP(S) URL and structure checks.
 Omit a field to inherit its system default; an empty string
 explicitly clears it. Keep a nonempty title or plain-text source, which may be
 inherited from the default; rich text alone cannot replace both ordinary fields.
@@ -171,10 +179,11 @@ Other tables split only between complete rows; oversized rows are rejected.
 Dynamic image URLs and list numbers are checked after rendering. Semantic containers
 that cannot be split safely return a `rich_message` diagnostic; ordered list chunks
 preserve numbering and each media node appears once. Preview `poster/backdrop`
-variables use recorded public image summaries without external metadata lookups.
+variables use recognized artwork with recorded images as fallback.
 Recorded media source and ID remain available in the `__mediainfo__` snapshot.
-Save, preview and test share static validation of tags, attributes, and
-determinable structure, with at most 128 paths. Repeated conditions within the
+Save, preview and test validate independent HTML sections separately. If a shared
+structure exceeds 128 static paths, complete tags and attributes are still checked
+and remaining structure is checked on the rendered output. Repeated conditions within the
 same variable scope keep consistent choices. Rendered macro and capture output
 is checked in its actual insertion context.
 Rich HTML previews omit the ordinary system image. A final `message.format: plain`
@@ -191,14 +200,85 @@ Tracked/outbox fallback is available only for a single rich chunk whose plain
 text fits that limit.
 Preview responses include `variable_values`, a safe JSON snapshot after merging
 `context.overrides`, preserving Jinja root names, nested objects, arrays, and nulls.
-Missing keys indicate unavailable values. Template errors also include this
+The catalog prioritizes overrides and omits whole business roots that exceed its
+budget. Provider data is pruned separately using the remaining space. Missing keys
+may still be available when rendering an individual field with its own budget.
+An oversized unused season cannot block preview. Referencing an oversized season
+fails that field and prevents sending. Template errors also include this
 snapshot when context construction succeeded, with `message: null`; unvalidated
 draft text is never returned as rendered content. Preview/test nullable response
 fields remain JSON null. The description endpoint omits the snapshot; hovering
 does not require a backend request.
-The `variables` catalog contains path strings without examples, descriptions, or
-type labels. Read current values from `variable_values`, displaying missing values
-as `null`, rather than maintaining a separate field description table.
+The description endpoint returns `variables: []`. Preview and test responses
+build that catalog from actual safe context paths, without examples, descriptions
+or type labels. Missing and null-valued paths are omitted; zero, false, empty
+strings and empty arrays remain available. Read current values from
+`variable_values` rather than maintaining a separate field description table.
+Catalog paths use integer subscripts for season keys and quoted subscripts for
+special keys such as `__mediainfo__.raw_data["artist-credit"]` or dictionary
+method names. Top-level keys that cannot be referenced directly remain in
+`variable_values` only. Context values cannot override `range`, `namespace`, `dict`, `cycler`, `joiner` or `lipsum`.
+String methods, `%` formatting, `.format()` and `format_map()` are available within the field budget.
+Use `attr` to read public fields. Each field gets independent display data. List and dictionary edits
+only affect that field, leaving the original record and preview directory intact.
+Use `{% do rows.append(item) %}` to suppress the return value. Inside a loop, `continue` skips
+one item and `break` ends the innermost loop. Skipped iterations still use the field budget.
+The V3 migration validates `title` and `text` independently and skips all other fields.
+Export any original text you need before upgrading. The migration does not archive skipped fields.
+Preview corrected fields against a real record before saving. Already migrated databases do not rerun the conversion.
+Live notifications, previews and tests accept custom top-level display names.
+Supply only values intended for recipients. Nested dictionaries omit private keys
+but do not filter credential names. Pass business objects directly so their type
+exclusions apply, including inside lists. When available, media objects expose
+`tmdb_info`, `douban_info`, `bangumi_info` and `anilist_info`. Music tracks, albums
+and artists expose `raw_data`. History and caches may lack these fields. Check
+for a value before using it. Provider data uses the remaining budget after regular
+fields, with scalar fields considered before child containers in each object.
+Deep or cyclic branches, oversized strings, unsupported values, private keys,
+keys longer than 256 characters, recognized credentials and URLs containing credentials are
+omitted. Arrays can be partial, so their length may differ from the source total.
+An array stops at the first string that exceeds the remaining text budget.
+Transfer objects expose file paths, URIs and file lists. File items omit `pickcode`,
+`url` and `thumbnail`, including in child entries.
+Preview and test overrides accept bounded scalars or scalar lists. Keys such as
+`userid` and `channel` affect only rendered text. Use `detail_link`
+or `__mediainfo__.detail_link` for the primary media page when available.
+`media_source` and `media_id` identify that source. Use available `tmdbid`,
+`doubanid`, `imdbid`, `bangumiid` or `anilistid` to build other links.
+Subscription and download previews and tests expose `username` for display only.
+Delivery never inherits the selected record's routing identity. Subscription `__meta__`
+uses the saved title and season. Use `overview` for the synopsis and `msgstr` only
+for completion. Download `current_time` uses the history timestamp. `download_episodes`
+may include the resource's episode range when no explicit selection was recorded.
+Download `season_episode` keeps the parsed resource range when available. Otherwise
+recorded selections preserve gaps such as `S01E01、E03`. Transfer
+`season_episode` uses the delivery format (e.g. `S01 E01-E03`) for the selected
+record. Preview and test sends fill gaps with the same torrent and transfer model
+values used for new objects. Zero seeders, no Hit&Run requirement, zero files or
+`0.0B` may be sample defaults. Override them to test other values.
+Preview and test enrich only the selected record by media source, ID and type.
+Recognition uses the existing cache and may query the provider on a miss for
+`category`, `vote_average`, `actors` and other metadata. A failed lookup falls
+back to recorded data. Active subscription categories follow the current policy.
+Completed subscriptions, downloads and transfers prefer their saved effective
+classification. Missing or empty file item paths and storage IDs fall back to
+separate history fields. Manual overrides take precedence. Opening the editor,
+listing options, using only overrides and restoring saved music snapshots skip lookup.
+TV transfer previews and tests use the TMDB ID, season (including zero) and episode
+group to populate `__episodes_info__`, `total_episodes`, `episode_title` and
+`episode_date` when available. Use `__transferinfo__.fileitem.extension` when
+recorded. System images prefer the recognized backdrop, then the recognized poster,
+then recorded artwork. Template poster and backdrop variables fall back independently.
+`effect` describes the actual resource. Notifications, previews and tests omit
+the subscription object and its effect filter.
+Download notifications expose `torrent_page_url` and `__torrentinfo__.page_url`
+as supplied by the site. Guard links with `{% if torrent_page_url %}`.
+Download history does not store the torrent page. Supply `torrent_page_url`
+when previewing or testing a template that needs it.
+Media and torrent detail links preserve query parameters and fragments. Keep
+credentials out of these addresses. Preview link overrides update both the
+root variable and its corresponding object attribute. Torrent objects omit
+`site_cookie`, `enclosure` and `search_resource_id`.
 
 The gateway connects directly to the local backend listener using `HOST` and
 `PORT`, bypassing environment proxies. `APP_DOMAIN` is for public URLs such as
@@ -244,6 +324,11 @@ Never provide a URL, method, authentication header, API key, or access token.
 Never fall back to a retired tool name or `moviepilot tool` MCP command. If an
 operation is not listed in this skill, do not simulate it through arbitrary HTTP;
 use a more specific skill or explain that the structured operation is unavailable.
+
+For `storage.list`, use `keyword` with a whole-name glob such as `*title*` or
+`S01E??.mkv`. Matching is case-insensitive within the current directory and
+precedes pagination. The file manager's `case_sensitive` option is unavailable
+on the Agent route.
 
 For SMB organization, keep the source `FileItem.storage` and share-relative
 `path` together. Downloader task paths mapped to SMB retain the `smb:` prefix;
@@ -308,6 +393,10 @@ are separate operation contracts, not interchangeable parameter templates.
 `media.detail` requires both the source-native ID and its source/type. Recent
 subscription executions use `limit`, not `page` or `count`. `site.rss` lists
 RSS-enabled sites; it does not accept a `site_id` filter.
+
+For TV series, `media.detail` returns IMDb episode IDs as `tt` strings and TMDB
+episode IDs as integers in `data.season_info[].episodes[].id`. A missing ID is
+`null`. Use `episode_number` for the episode's position within its season.
 
 `media.detail` and `transfer.file` accept `movie`, `tv`, or `music` in
 `type_name`; `subscription.add` accepts the same values in `type`. The
@@ -423,6 +512,12 @@ Agent operation. It clears corrupt task state while retaining the history record
 
 ## Calling Contract
 
+REST calls use the current account permissions for each operation, including streamed
+searches. A 403 means the account lacks permission. Stop the operation and report the
+missing permission. Site selection may return only the ID, name and enabled state.
+Only superusers can read saved site credentials or change the origin of an existing
+site. Omit unchanged credentials from site updates.
+
 For failed histories with neither a destination path nor a destination snapshot,
 `transfer.history.delete` reports requested destination cleanup as `already_missing`
 and continues deleting the history. Source files are processed only with `deletesrc=true`.
@@ -465,6 +560,12 @@ Select the operation for the task first, then send only fields declared by that 
 | `subscription.list` | none | optional `page`, `count` |
 | `download.tasks.active` | none | optional `page`, `count`, `name` |
 | `site.list` | none | optional `page`, `count`, `name`, `status=all\|active\|inactive` |
+
+For music searches, use `site.searchable` with `media_type=music` to find eligible sites.
+Use `config.system.*` with `MusicIndexerSites` for the default site ID list. An empty
+list selects all eligible sites. Nonempty search `sites` override the default for
+one request. Music subscriptions use `MusicRssSites` independently. Empty selects all eligible music
+sites. Individual subscriptions can narrow that set. Keep `IndexerSites` and `RssSites` independent.
 
 `site.category` returns category entries without search settings. Category `id`
 values may be integers or text; numeric strings retain the integer response.
@@ -521,11 +622,11 @@ token exchange downloads retain their existing credential rules.
 - Traditional message sessions are scoped by channel, configured source, and user ID. A stop, clear, status query, or confirmation targets the current source's session.
 - Background WebAgent completion appends the current turn to display history. Unprotected v1 complete snapshots keep their existing replacement contract; protected histories reject a versionless replacement with HTTP 428, and ordinary write conflicts return 409.
 - V1 complete snapshot replacement retains hidden choice receipts so delayed snapshots cannot restore a selected card to pending; ordinary messages retain replacement behavior.
-- Agent history v2 is not enabled: the authenticated REST capability reports `history_versions: []`. The default deployment returns HTTP 501 for v2 prepare/read/CAS, sending, and callbacks. The prepare/read/CAS foundation does not authorize sending, callback execution, or automatic retries. An accepted receipt, `done`, or `is_processing=false` is not a display commit. These REST-only routes do not add a gateway operation; see [the history contract](../../docs/mcp-api.md#webagent-%E7%89%88%E6%9C%AC%E5%8E%86%E5%8F%B2%E6%8E%A5%E7%BA%BF%E4%B8%AD).
-- WebAgent choice callbacks save the first selection before replying. `already_selected=true` means
-  execution was claimed; restore its feedback without sending another message. Unclaimed selections
-  can retry the same value. Idle waiting workers do not count toward `is_processing`.
-- WebAgent temporary attachments are scoped to their creating account. Download, voice transcription, and attachment events accept only references registered to the current account; cross-account access is treated as missing.
+- Query `GET /api/v1/message/agent/history-capabilities` first. When the response advertises `history_versions: [2]`, use `X-MoviePilot-Agent-History: 2` and check the response header. Prepare new sessions before sending. Read existing sessions by canonical ID. Bind each input to its own `client_turn_id` and the current `expected_display_epoch`. Keep pending input until the same epoch's snapshot contains its committed receipt at or beyond the commit revision. Never retry execution automatically or overwrite the display during recovery. These REST routes add no gateway operations. See [the history contract](../../docs/mcp-api.md#webagent-%E7%89%88%E6%9C%AC%E5%8E%86%E5%8F%B2).
+- Superusers can open other channels' and accounts' history as read-only display snapshots. Receipt recovery and versioned writes require the session owner's identity.
+- Traditional WebAgent buttons only translate the callback into a follow-up message. The unversioned response includes `traditional=true` and `already_selected=false`. The v2 translation omits the claim flag and history receipt. Neither proves command execution.
+- WebAgent choice callbacks save the first selection before replying. Replaying the same v2 callback turn always returns `already_selected=true` for feedback only. When a user explicitly checks execution, submit the original option with a fresh callback turn. A claimed selection returns `true` and must not launch another message. An unclaimed selection can retry the original value. Idle waiting workers do not count toward `is_processing`.
+- WebAgent temporary attachments are scoped to their creating account. The same instance can reopen its registered references after a process restart. Ownership, the six-hour lifetime, and temporary file cleanup still apply. A missing or unauthorized download returns HTTP 404 while the history message remains readable.
 - File creation with `overwrite=false` rejects a concurrent creator. Versioned edits reject a peer's intervening write; reread the file and use its current SHA before retrying.
 - Market skill installation preserves an explicitly selected GitHub branch. If that branch is unavailable, treat installation as failed instead of silently switching branches.
 

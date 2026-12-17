@@ -9,9 +9,9 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Literal, Optional, cast
+from typing import Annotated, Any, Literal, Optional, cast
 
-from pydantic import TypeAdapter
+from pydantic import BeforeValidator, TypeAdapter
 from pydantic_core import PydanticUndefined
 from typing_extensions import TypedDict
 
@@ -35,7 +35,7 @@ from app.schemas.system import (
     TransferDirectoryConf,
 )
 from app.schemas.transfer import EpisodeFormatRule
-from app.schemas.types import SystemConfigKey
+from app.schemas.types import ScrapingPolicy, SystemConfigKey
 
 SettingOperation = Literal[
     "replace",
@@ -113,7 +113,10 @@ class SubscribeDefaultParams(TypedDict, total=False):
     min_seeders_time: int
 
 
-ScrapingPolicyValue = bool | Literal["skip", "missingOnly", "always", "upgrade"]
+ScrapingPolicyValue = Annotated[
+    bool | Literal["skip", "missingOnly", "overwrite", "upgrade"],
+    BeforeValidator(ScrapingPolicy.normalize),
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -341,8 +344,18 @@ SYSTEMCONFIG_CONTRACTS: dict[SystemConfigKey, _SystemConfigContract] = {
         Optional[list[int]],
         operations=_LIST_SCALAR_OPERATIONS,
     ),
+    SystemConfigKey.MusicIndexerSites: _contract(
+        "music_search_sites",
+        Optional[list[int]],
+        operations=_LIST_SCALAR_OPERATIONS,
+    ),
     SystemConfigKey.RssSites: _contract(
         "subscribe_sites",
+        Optional[list[int]],
+        operations=_LIST_SCALAR_OPERATIONS,
+    ),
+    SystemConfigKey.MusicRssSites: _contract(
+        "music_subscribe_sites",
         Optional[list[int]],
         operations=_LIST_SCALAR_OPERATIONS,
     ),
@@ -550,7 +563,14 @@ _RESTART_REQUIRED_GROUPS = {
 }
 # 所在分组需要重启，但由调用方逐次读取、修改后立即生效的例外项。
 _IMMEDIATE_SETTINGS_IN_RESTART_GROUPS = frozenset(
-    {"API_DOCS_ENABLE", "VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT"}
+    {
+        "API_DOCS_ENABLE",
+        "API_TOKEN_LABEL",
+        "MCP_API_TOKEN_WRITE_ENABLE",
+        "VAPID_PUBLIC_KEY",
+        "VAPID_PRIVATE_KEY",
+        "VAPID_SUBJECT",
+    }
 )
 
 

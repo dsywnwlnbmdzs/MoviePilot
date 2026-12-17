@@ -14,7 +14,7 @@ from contextlib import ExitStack
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, cast
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Dict, List, Optional, cast
 
 from langchain.agents import create_agent
 from langchain.agents.middleware import AgentMiddleware
@@ -30,7 +30,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from app.agent.callback import StreamingHandler
 from app.agent.contracts import ReplyMode, build_display_message
 from app.agent.evidence.middleware import EphemeralEvidenceMiddleware
-from app.agent.evidence.scope import evidence_turn, redact_evidence_message
+from app.agent.evidence.scope import current_conversation_reference, evidence_turn, redact_evidence_message
 from app.agent.graph import AgentGraphCache, CompiledAgentBundle
 from app.agent.identity import require_execution_user
 from app.agent.learning.session import LearningSession
@@ -477,6 +477,7 @@ HEARTBEAT_SESSION_PREFIX = "__agent_heartbeat_"
 UNSUPPORTED_IMAGE_INPUT_MESSAGE = (
     "当前模型不支持图片输入，请更换支持图片输入的模型，或在系统设置中关闭图片输入支持后重试。"
 )
+INVALID_IMAGE_URL_MESSAGE = "这张图片无法读取或格式不受支持，请重新上传 JPEG、PNG、GIF 或 WebP 图片。"
 AGENT_EXECUTION_ERROR_PREFIX = "智能助手执行失败"
 AGENT_EXECUTION_ERROR_MESSAGE = "智能助手执行失败，请稍后重试"
 AGENT_DISPLAY_HISTORY_SKIP_CHANNELS = {NotificationChannel.WebAgent.value}
@@ -570,6 +571,7 @@ class MoviePilotAgent:
         self.is_channel_admin = is_channel_admin
         # 定时任务的渠道授权随任务冻结；交互入口每轮按渠道实例重新解析。
         self.authorization_id: str | None = None
+        self.scheduled_origin_chat_id: str | None = None
         self.original_message_id = original_message_id
         self.original_chat_id = original_chat_id
         self.interaction_address: Optional["InteractionKey"] = None
@@ -1260,6 +1262,7 @@ class MoviePilotAgent:
             "execution_user_identity": self.execution_user_identity,
             "authorization_id": authorization_id,
             "scheduled_authorization_id": self.authorization_id if terminal_scope and terminal_scope.kind == "scheduled" else None,
+            "scheduled_origin_chat_id": self.scheduled_origin_chat_id,
             "channel_authorization_required": authorization_required,
             "memory_owner_id": self._memory_owner_id,
             "execution_identity_error": {},
@@ -1820,10 +1823,35 @@ class MoviePilotAgent:
         """
         if isinstance(error, TimeoutError):
             return "本次请求执行超时，请稍后重试。已开始的后台操作可能仍在收尾，请先确认状态，避免重复执行。"
+        if LLMHelper.is_unsupported_image_url_format_error(error):
+            return INVALID_IMAGE_URL_MESSAGE
         message = cls._primary_exception_message(error)
         if not message:
             return AGENT_EXECUTION_ERROR_MESSAGE
         return AGENT_EXECUTION_ERROR_MESSAGE
+
+    def _report_execution_error(self, error: Exception, messages: List[BaseMessage]) -> tuple[str, str]:
+        """
+        记录执行失败，返回用户提示和用量事件的错误说明。
+
+        图片拒绝的服务方正文可能回显图片数据，只记录匹配的错误类型。
+        渠道会话前文也可能被回显，于错误分类后仅记录异常类型。
+        """
+        friendly_message = self._friendly_execution_error_message(error)
+        if friendly_message == INVALID_IMAGE_URL_MESSAGE:
+            logger.warning("模型未接受图片的 URL 格式")
+            return friendly_message, friendly_message
+        if (self._messages_have_image_input(messages) or self._session_usage.last_image_count) and (
+            self._is_unsupported_image_input_error(error)
+        ):
+            logger.warning("当前模型不支持图片输入")
+            return UNSUPPORTED_IMAGE_INPUT_MESSAGE, UNSUPPORTED_IMAGE_INPUT_MESSAGE
+        if current_conversation_reference():
+            error_type = type(error).__name__
+            logger.error("含会话参考的 Agent 执行失败: error_type=%s", error_type)
+            return friendly_message, error_type
+        logger.error(f"Agent执行失败: {error} - {traceback.format_exc()}")
+        return friendly_message, str(error)
 
     async def _dispatch_execution_notice(self, message: str) -> None:
         """
@@ -2455,7 +2483,7 @@ class MoviePilotAgent:
                         summarizer=summarization_middleware,
                     )
                 )
-                middlewares.append(VisionMiddleware())
+                middlewares.append(VisionMiddleware(resolve_user_images=self._get_user_image_resolver()))
                 if learning_middleware:
                     middlewares.append(LearningCaptureMiddleware(learning_middleware.session))
 
@@ -3062,13 +3090,7 @@ class MoviePilotAgent:
             raise
         except Exception as e:
             await self._recover_interrupted_agent(agent, agent_config)
-            execution_error = str(e)
-            if (self._messages_have_image_input(messages) or self._session_usage.last_image_count) and self._is_unsupported_image_input_error(e):
-                logger.warning(f"当前模型不支持图片输入，已向用户发送友好提示: {e}")
-                await self._dispatch_execution_notice(UNSUPPORTED_IMAGE_INPUT_MESSAGE)
-                return UNSUPPORTED_IMAGE_INPUT_MESSAGE, {}
-            logger.error(f"Agent执行失败: {e} - {traceback.format_exc()}")
-            friendly_message = self._friendly_execution_error_message(e)
+            friendly_message, execution_error = self._report_execution_error(e, messages)
             await self._dispatch_execution_notice(friendly_message)
             return friendly_message, {}
         finally:
@@ -3090,6 +3112,12 @@ class MoviePilotAgent:
             # 确保停止流式输出
             if not streaming_stopped:
                 await self.stream_handler.stop_streaming()
+
+    def _get_user_image_resolver(self) -> Optional[Callable[[list[str]], Awaitable[dict[str, str]]]]:
+        """
+        返回本渠道的私有图片解析器。WebAgent 提供其上传附件解析实现。
+        """
+        return None
 
     def _interaction_thread_id(self) -> Optional[str]:
         """
@@ -3135,7 +3163,7 @@ class MoviePilotAgent:
 
     async def _prepare_scheduled_reply(self, outgoing: Message) -> Message:
         """
-        用当前审批记录约束最后一条自动回复的连接和个人地址。
+        用当前审批和原任务会话约束最后一条自动回复的投递。
         """
         from app.application.security.authorization import get_channel_authorization
 
@@ -3145,6 +3173,7 @@ class MoviePilotAgent:
         return cast(Message, await run_agent_blocking(
             "db", service.prepare_task_result, outgoing, self.authorization_id,
             self.execution_user_id, self.execution_user_identity,
+            origin_chat_id=self.scheduled_origin_chat_id,
         ))
 
     async def cleanup(self) -> bool:

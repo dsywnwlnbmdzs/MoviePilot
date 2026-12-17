@@ -3,9 +3,13 @@ WebAgent 附件处理、展示快照与流式对话的应用编排。
 """
 
 import asyncio
+import base64
 import copy
 import hashlib
+import json
+import math
 import mimetypes
+import re
 import shutil
 import time
 import uuid
@@ -28,6 +32,7 @@ from typing import (
 )
 
 import aiofiles
+from anyio import Path as AsyncPath
 
 from app.application import agent as agent_application
 from app.application.agent import is_audio_input_available, transcribe_audio
@@ -38,12 +43,19 @@ from app.application.messaging.chat import (
     AgentChatPrincipal,
     AgentChatRecord,
     AgentChatService,
+    AgentHistoryConflictError,
+    AgentHistoryMessageReplacement,
+    AgentHistorySnapshot,
+    AgentHistoryTurnCommit,
+    WebAgentHistoryTurnContext,
+    agent_history_request_digest,
     get_configured_agent_chat_persistence,
     get_configured_agent_chat_service,
 )
 from app.application.messaging.interaction import agent as agent_interaction
 from app.application.messaging.router import has_pending_interaction
 from app.application.messaging.webagent import events as web_agent_events
+from app.runtime.cache import AsyncCacheBackend, AsyncFileCache
 from app.runtime.execution import run_in_threadpool
 from app.runtime.log import logger
 from app.runtime.tasks import get_task_registry
@@ -53,14 +65,22 @@ from app.schemas.types import NotificationChannel
 __all__ = ["dispatch_command"]
 
 
-_WEB_AGENT_BACKGROUND_TASKS: set[asyncio.Task[object]] = set()
+# 保留原有停机等待的任务所有权，仅记录展示归属，不保留正文、回执或用户对象。
+_WEB_AGENT_BACKGROUND_TASKS: dict[asyncio.Task[object], tuple[str, str, Optional[str]]] = {}
 
 
 def create_web_agent_background_task(
     coroutine: Coroutine[Any, Any, object],
+    *, session_id: str = "", user_id: str = "", epoch: Optional[str] = None,
 ) -> asyncio.Task[object]:
     """
     登记 Web Agent 后台任务，使应用关闭时可以统一收口。
+
+    :param coroutine: 持有执行及最终展示写入的协程
+    :param session_id: 规范会话标识，留空的任务不参与历史状态查询
+    :param user_id: 执行主体的持久化标识
+    :param epoch: 版本化输入绑定的会话实例，旧版输入不携带实例
+    :return: 由应用托管至最终写入结束的任务
     """
     task = cast(
         asyncio.Task[object],
@@ -69,9 +89,22 @@ def create_web_agent_background_task(
             owner="api.agent.web_execution",
         ),
     )
-    _WEB_AGENT_BACKGROUND_TASKS.add(task)
-    task.add_done_callback(_WEB_AGENT_BACKGROUND_TASKS.discard)
+    _WEB_AGENT_BACKGROUND_TASKS[task] = (session_id, user_id, epoch)
+    task.add_done_callback(_WEB_AGENT_BACKGROUND_TASKS.pop)
     return task
+
+
+def active_web_agent_displays(user_id: str) -> frozenset[tuple[str, Optional[str]]]:
+    """
+    获取当前主体仍在执行或保存的会话实例，避免模型结束后过早停止历史轮询。
+
+    :param user_id: 当前认证主体标识
+    :return: 本进程活跃的会话和实例，持久化的未决回执不能单独证明任务存活
+    """
+    return frozenset(
+        (session_id, epoch) for task, (session_id, owner, epoch) in _WEB_AGENT_BACKGROUND_TASKS.items()
+        if session_id and owner == user_id and not task.done()
+    )
 
 
 async def shutdown_web_agent_background_tasks() -> None:
@@ -100,6 +133,9 @@ WEB_AGENT_SESSION_PREFIX = "web-agent:"
 WEB_AGENT_SOURCE = "web-agent"
 WEB_AGENT_FILE_TTL_SECONDS = 6 * 60 * 60
 WEB_AGENT_FILE_MAX_ITEMS = 256
+_WEB_AGENT_FILE_PREFIX = "message/agent/file/"
+_WEB_AGENT_FILE_REGION = "agent_file_registry"
+_WEB_AGENT_FILE_ID = re.compile(r"[0-9a-f]{32}")
 WEB_AGENT_UPLOAD_MAX_BYTES = 32 * 1024 * 1024
 WEB_AGENT_UPLOAD_CHUNK_SIZE = 1024 * 1024
 WEB_AGENT_AUDIO_CONVERSION_TIMEOUT_SECONDS = 60.0
@@ -110,7 +146,6 @@ WEB_AGENT_STREAM_HEARTBEAT_SECONDS = 15.0
 WEB_AGENT_STREAM_COALESCE_SECONDS = 0.03
 WEB_AGENT_STREAM_COALESCE_MAX_CHARS = 256
 WEB_AGENT_STREAM_QUEUE_MAX_SIZE = 64
-_WEB_AGENT_FILE_REGISTRY: dict[str, dict[str, Any]] = {}
 _web_agent_message_handler: Optional[Callable[..., object]] = None
 _web_agent_session_binder: Optional[Callable[[str, str], None]] = None
 
@@ -210,6 +245,7 @@ class WebAgentStreamCommand:
     :param original_message_id: 来源消息标识，供渠道回执或回复关联使用
     :param original_chat_id: 来源聊天标识，无外部渠道上下文时为 None
     :param echo_user: 是否把用户消息写入展示流，默认开启
+    :param history_turn: 版本 2 历史轮次准入上下文，旧版请求为 None
     """
 
     text: str = ""
@@ -222,6 +258,7 @@ class WebAgentStreamCommand:
     original_message_id: Optional[Union[str, int]] = None
     original_chat_id: Optional[Union[str, int]] = None
     echo_user: bool = True
+    history_turn: Optional[WebAgentHistoryTurnContext] = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -656,6 +693,7 @@ async def get_web_agent_upload_dir(
 
     :param user: 当前登录用户
     :param session_id: 前端会话标识
+    :param service: 可注入的会话归属校验服务
     :return: 已创建的临时附件目录
     """
     server_session_id = await build_web_agent_session_id_async(
@@ -698,28 +736,51 @@ async def save_web_agent_upload(upload_file: WebAgentUpload, target_path: Path) 
     return WebAgentUploadResult(size=size, sha256=digest.hexdigest())
 
 
-def cleanup_web_agent_file_registry() -> None:
+def _decode_web_agent_file_entry(payload: bytes) -> Optional[dict[str, Any]]:
     """
-    清理过期或过量的 Web Agent 临时附件引用。
-    """
-    now = time.time()
-    expired_ids = [
-        file_id
-        for file_id, info in _WEB_AGENT_FILE_REGISTRY.items()
-        if now - info.get("created_at", now) > WEB_AGENT_FILE_TTL_SECONDS
-    ]
-    for file_id in expired_ids:
-        _WEB_AGENT_FILE_REGISTRY.pop(file_id, None)
+    解析本地附件元数据，拒绝缺失归属或字段不完整的记录。
 
-    overflow = len(_WEB_AGENT_FILE_REGISTRY) - WEB_AGENT_FILE_MAX_ITEMS
-    if overflow <= 0:
-        return
-    sorted_items = sorted(
-        _WEB_AGENT_FILE_REGISTRY.items(),
-        key=lambda item: item[1].get("created_at", 0),
-    )
-    for file_id, _ in sorted_items[:overflow]:
-        _WEB_AGENT_FILE_REGISTRY.pop(file_id, None)
+    :param payload: 临时附件登记文件的 JSON 字节
+    :return: 可用于校验归属和有效期的元数据
+    """
+    try:
+        entry = json.loads(payload)
+    except ValueError:
+        return None
+    if not isinstance(entry, dict):
+        return None
+    created_at = entry.get("created_at")
+    if not isinstance(created_at, (int, float)) or not 0 < created_at < math.inf:
+        return None
+    if not all(isinstance(entry.get(key), str) for key in ("path", "name", "mime_type", "owner_id")):
+        return None
+    return entry
+
+
+async def _prune_web_agent_file_entries(cache: AsyncCacheBackend, now: float) -> None:
+    """
+    回收过期或超出容量的本地附件引用。并发回收不影响单个引用的有效期检查。
+
+    :param cache: 与本地附件共用临时目录的缓存后端
+    :param now: 当前 Unix 时间戳
+    """
+    current = []
+    cutoff = now - WEB_AGENT_FILE_TTL_SECONDS
+    try:
+        async for file_id, payload in cache.items(region=_WEB_AGENT_FILE_REGION):
+            if not _WEB_AGENT_FILE_ID.fullmatch(file_id):
+                continue
+            entry = _decode_web_agent_file_entry(payload)
+            if entry is None or entry["created_at"] < cutoff:
+                await cache.delete(file_id, region=_WEB_AGENT_FILE_REGION)
+            else:
+                current.append((entry["created_at"], file_id))
+        overflow = len(current) - WEB_AGENT_FILE_MAX_ITEMS
+        if overflow > 0:
+            for _, file_id in sorted(current)[:overflow]:
+                await cache.delete(file_id, region=_WEB_AGENT_FILE_REGION)
+    except OSError as err:
+        logger.debug("WebAgent 清理附件引用未完成: %s", err)
 
 
 def guess_web_agent_attachment_kind(mime_type: Optional[str], fallback: str = "file") -> str:
@@ -808,7 +869,7 @@ def build_web_agent_input_attachments(
     return attachments
 
 
-def register_web_agent_file(
+async def register_web_agent_file(
     file_path: Optional[str],
     file_name: Optional[str] = None,
     kind: Optional[str] = None,
@@ -817,7 +878,7 @@ def register_web_agent_file(
     owner_id: str,
 ) -> Optional[dict[str, Any]]:
     """
-    注册 Web Agent 本地附件并返回前端可访问的短期下载地址。
+    持久化 Web Agent 本地附件的短期引用，供同实例的进程读取。
 
     :param file_path: 本地文件路径
     :param file_name: 前端展示文件名
@@ -830,31 +891,83 @@ def register_web_agent_file(
     if not file_path or not normalized_owner_id:
         return None
     try:
-        resolved_path = Path(file_path).expanduser().resolve(strict=True)
+        source_path = await AsyncPath(file_path).expanduser()
+        resolved_path = await source_path.resolve(strict=True)
+        if not await resolved_path.is_file():
+            return None
+        size = (await resolved_path.stat()).st_size
     except OSError:
         return None
-    if not resolved_path.is_file():
-        return None
 
-    cleanup_web_agent_file_registry()
     file_id = uuid.uuid4().hex
     display_name = file_name or resolved_path.name
     resolved_mime_type = mime_type or mimetypes.guess_type(display_name or str(resolved_path))[0]
-    file_url = f"message/agent/file/{file_id}"
-    _WEB_AGENT_FILE_REGISTRY[file_id] = {
-        "path": resolved_path,
+    file_url = f"{_WEB_AGENT_FILE_PREFIX}{file_id}"
+    now = time.time()
+    entry = {
+        "path": str(resolved_path),
         "name": display_name,
         "mime_type": resolved_mime_type or "application/octet-stream",
         "owner_id": normalized_owner_id,
-        "created_at": time.time(),
+        "created_at": now,
     }
+    try:
+        cache = AsyncFileCache(local_only=True)
+        await cache.set(file_id, json.dumps(entry).encode("utf-8"), region=_WEB_AGENT_FILE_REGION)
+    except OSError as err:
+        logger.warning("WebAgent 保存附件引用失败: %s", err)
+        return None
+    await _prune_web_agent_file_entries(cache, now)
     return {
         "kind": kind or guess_web_agent_attachment_kind(resolved_mime_type),
         "url": file_url,
         "download_url": file_url,
         "name": display_name,
         "mime_type": resolved_mime_type,
-        "size": resolved_path.stat().st_size,
+        "size": size,
+    }
+
+
+async def store_web_agent_upload(
+    upload_file: WebAgentUpload,
+    filename: Optional[str],
+    mime_type: Optional[str],
+    upload_dir: Path,
+    *,
+    owner_id: str,
+) -> Optional[dict[str, Any]]:
+    """
+    保存已鉴权会话的上传附件，并在文件和引用都可用后返回描述。
+
+    :param upload_file: 上传内容流
+    :param filename: 上传请求提供的文件名
+    :param mime_type: 已知 MIME 类型
+    :param upload_dir: 已校验会话归属且已创建的目录
+    :param owner_id: 当前认证主体的账号标识
+    :return: 可用于发送消息和下载的附件描述，登记失败时返回 None
+    :raises WebAgentUploadTooLargeError: 上传超过单文件大小上限
+    """
+    resolved_mime_type = mime_type or mimetypes.guess_type(filename or "")[0]
+    safe_name = sanitize_web_agent_upload_name(filename, resolved_mime_type)
+    target_path = upload_dir / f"{uuid.uuid4().hex[:8]}_{safe_name}"
+    upload_result = await save_web_agent_upload(upload_file, target_path)
+    attachment = await register_web_agent_file(
+        str(target_path),
+        file_name=safe_name,
+        kind=guess_web_agent_attachment_kind(resolved_mime_type),
+        mime_type=resolved_mime_type,
+        owner_id=owner_id,
+    )
+    if attachment is None:
+        await AsyncPath(target_path).unlink(missing_ok=True)
+        return None
+    return {
+        **attachment,
+        "ref": attachment["url"],
+        "local_path": str(target_path),
+        "status": "ready",
+        "size": upload_result.size,
+        "sha256": upload_result.sha256,
     }
 
 
@@ -1001,39 +1114,92 @@ async def prepare_web_agent_audio_attachment_path_async(voice_path: str) -> Path
         return source_path
 
 
-def get_web_agent_registered_file(ref: str, *, owner_id: str) -> Optional[dict[str, Any]]:
+async def get_web_agent_registered_file(ref: str, *, owner_id: str) -> Optional[dict[str, Any]]:
     """
-    根据前端附件引用读取当前用户登记的 WebAgent 临时文件。
+    从本地登记表读取属于当前用户且仍有效的临时附件。
 
     :param ref: message/agent/file/{file_id} 形式的短期引用
-    :param owner_id: 请求读取附件的用户 ID
-    :return: 文件登记信息，引用无效、过期或不属于当前用户时返回 None
+    :param owner_id: 请求附件的用户 ID
+    :return: 已核对的文件路径和登记信息
     """
     normalized_owner_id = str(owner_id).strip()
     normalized_ref = (ref or "").strip()
-    prefix = "message/agent/file/"
-    if not normalized_owner_id or not normalized_ref.startswith(prefix):
+    file_id = normalized_ref.removeprefix(_WEB_AGENT_FILE_PREFIX)
+    if not normalized_owner_id or file_id == normalized_ref or not _WEB_AGENT_FILE_ID.fullmatch(file_id):
         return None
 
-    cleanup_web_agent_file_registry()
-    file_id = normalized_ref[len(prefix) :].split("/", 1)[0]
-    file_info = _WEB_AGENT_FILE_REGISTRY.get(file_id)
-    if not file_info or file_info.get("owner_id") != normalized_owner_id:
+    try:
+        payload = await AsyncFileCache(local_only=True).get(file_id, region=_WEB_AGENT_FILE_REGION)
+        entry = _decode_web_agent_file_entry(payload) if payload is not None else None
+        if entry is None or entry["owner_id"] != normalized_owner_id:
+            return None
+        if entry["created_at"] < time.time() - WEB_AGENT_FILE_TTL_SECONDS:
+            return None
+        file_path = Path(entry["path"])
+        if await AsyncPath(file_path).is_file():
+            return {**entry, "path": file_path}
+    except (OSError, ValueError):
         return None
-    file_path = Path(file_info["path"])
-    if not file_path.exists() or not file_path.is_file():
-        _WEB_AGENT_FILE_REGISTRY.pop(file_id, None)
-        return None
-    return file_info
+    return None
 
 
-def resolve_web_agent_audio_refs(
+def _web_agent_image_mime_type(content: bytes) -> Optional[str]:
+    """
+    依据文件签名识别视觉模型接受的图片类型。
+
+    :param content: 上传文件字节
+    :return: JPEG、PNG、GIF 或 WebP 的 MIME 类型
+    """
+    if content.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if content.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if content.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if content.startswith(b"RIFF") and content[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+async def resolve_web_agent_uploaded_images(refs: list[str], *, owner_id: str) -> dict[str, str]:
+    """
+    优先异步读取当前账号最近上传的图片，复用上传容量作为单次解析预算。
+
+    :param refs: 当前模型请求中新旧用户消息引用的临时附件
+    :param owner_id: 经过认证的账号标识
+    :return: 已读取的临时内嵌图，失效、跨账号与不支持的引用均不返回
+    """
+    encoded: dict[str, str] = {}
+    remaining = WEB_AGENT_UPLOAD_MAX_BYTES
+    for ref in dict.fromkeys(reversed(refs)):
+        if remaining <= 0:
+            break
+        relative_path = ref.strip().lstrip("/").removeprefix("api/v1/")
+        if not relative_path.startswith(_WEB_AGENT_FILE_PREFIX):
+            continue
+        entry = await get_web_agent_registered_file(relative_path, owner_id=owner_id)
+        if entry is None:
+            continue
+        try:
+            async with aiofiles.open(entry["path"], "rb") as source:
+                content = await source.read(remaining + 1)
+        except OSError:
+            continue
+        mime_type = _web_agent_image_mime_type(content)
+        if not mime_type or len(content) > remaining:
+            continue
+        remaining -= len(content)
+        encoded[ref] = f"data:{mime_type};base64,{base64.b64encode(content).decode('ascii')}"
+    return encoded
+
+
+async def resolve_web_agent_audio_refs(
     audio_refs: list[str],
     *,
     owner_id: str,
 ) -> list[tuple[str, Path, str]]:
     """
-    在调用协程中解析当前用户的音频引用，返回不依赖登记表的文件快照。
+    读取当前用户的音频引用，返回可在线程池中使用的文件快照。
 
     :param audio_refs: 前端提交的临时音频引用
     :param owner_id: 请求转写音频的用户 ID
@@ -1041,7 +1207,7 @@ def resolve_web_agent_audio_refs(
     """
     audio_files = []
     for audio_ref in audio_refs:
-        file_info = get_web_agent_registered_file(audio_ref, owner_id=owner_id)
+        file_info = await get_web_agent_registered_file(audio_ref, owner_id=owner_id)
         if not file_info:
             logger.warning("WebAgent 语音引用不存在或已过期: ref=%s", audio_ref)
             continue
@@ -1057,8 +1223,7 @@ def transcribe_web_agent_audio_files(
     """
     转写 WebAgent 上传的本地录音附件。
 
-    文件信息已在调用协程中从短期登记表解析，阻塞文件读取和 provider 调用可在
-    worker 中执行，避免跨线程访问登记表。
+    根据已核对归属的文件快照读取音频并调用语音识别服务。
     """
     if not audio_files:
         return None
@@ -1096,7 +1261,7 @@ async def transcribe_web_agent_audio_input(
     :param owner_id: 请求转写音频的用户 ID
     :return: 合并后的转写文本，没有可转写内容时返回 None
     """
-    audio_files = resolve_web_agent_audio_refs(audio_refs, owner_id=owner_id)
+    audio_files = await resolve_web_agent_audio_refs(audio_refs, owner_id=owner_id)
     if not audio_files:
         return None
     return await asyncio.to_thread(transcribe_web_agent_audio_files, audio_files)
@@ -1234,18 +1399,182 @@ async def resolve_and_save_web_agent_choice(
     return result
 
 
-def build_web_agent_message_events(
+def _build_replayed_choice_data(
+    request: Any,
+    *,
+    original_message_id: Optional[Union[str, int]],
+    original_chat_id: Optional[Union[str, int]],
+) -> Optional[dict[str, Any]]:
+    """
+    为重复提交的同一版本 2 回调只读重建反馈，不再改变选择状态或派发新任务。
+
+    :param request: 内存中仍可查询到的交互选择请求
+    :param original_message_id: 请求携带的原助手消息标识
+    :param original_chat_id: 请求携带的原聊天标识
+    :return: 带 already_selected=True 的反馈载荷；请求无已选项时返回 None
+    """
+    selected_index = request.selected_index
+    if selected_index is None or selected_index < 1 or selected_index > len(request.options):
+        return None
+    option = request.options[selected_index - 1]
+    buttons, button_rows = agent_interaction.build_agent_choice_button_rows(request)
+    selected_description = option.description or option.label
+    return {
+        "message": option.value,
+        "display_message": selected_description,
+        "session_id": request.session_id,
+        "already_selected": True,
+        "traditional": False,
+        "original_message_id": original_message_id,
+        "original_chat_id": original_chat_id,
+        "choice_selection": {
+            "choice_id": request.request_id,
+            "title": request.title,
+            "prompt": request.prompt,
+            "buttons": buttons,
+            "button_rows": button_rows,
+            "selected_label": option.label,
+            "selected_value": option.value,
+            "selected_description": selected_description,
+        },
+        "feedback": {
+            "request_id": request.request_id,
+            "title": request.title,
+            "prompt": request.prompt,
+            "selected_label": option.label,
+            "selected_value": option.value,
+            "selected_description": selected_description,
+            "buttons": buttons,
+            "button_rows": button_rows,
+        },
+    }
+
+
+def _build_web_choice_receipt(
+    snapshot: AgentHistorySnapshot, message_id: str, selection: dict[str, Any],
+) -> dict[str, Any]:
+    """
+    复查时沿用首次选择的展示时间，其余字段仍由事务逐项校验，避免同名冲突被覆盖。
+
+    :param snapshot: 当前轮次准入时取得的同一会话快照
+    :param message_id: 首次选择的稳定展示标识
+    :param selection: 经交互管理器确认的首次选项
+    :return: 待原子提交的选择回显
+    """
+    receipt = build_web_agent_display_message(role="user")
+    receipt["id"] = message_id
+    receipt["choice_selection"] = selection
+    for message in json.loads(snapshot.messages_json):
+        if message["id"] == message_id:
+            receipt["createdAt"] = message["createdAt"]
+            # 完整详情回存会把缺省的补充输入标识写成 null，非空值仍交给事务拒绝。
+            if "steering_message_id" in message:
+                receipt["steering_message_id"] = None
+            break
+    return receipt
+
+
+async def resolve_and_save_web_agent_choice_v2(
+    *,
+    callback_data: str,
+    session_id: str,
+    expected_display_epoch: str,
+    client_turn_id: str,
+    original_message_id: Optional[Union[str, int]],
+    original_chat_id: Optional[Union[str, int]],
+    current_user: AgentChatPrincipal,
+    service: Optional[AgentChatService] = None,
+    persistence: Optional[AgentChatPersistenceService] = None,
+) -> Optional[tuple[dict[str, Any], str, AgentHistorySnapshot]]:
+    """
+    以版本 2 准入与原子提交语义处理现代选择回调，并将反馈与续流执行解耦。
+
+    :param callback_data: 按钮回调原始数据
+    :param session_id: 请求传入的会话标识或别名
+    :param expected_display_epoch: 请求绑定的会话实例 UUID
+    :param client_turn_id: 本次反馈轮次的客户端 UUID
+    :param original_message_id: 原助手消息标识
+    :param original_chat_id: 原聊天标识
+    :param current_user: 当前可信登录用户
+    :param service: 会话查询服务
+    :param persistence: 共享版本历史持久化服务
+    :return: (反馈字典, 选择消息 ID, 同行快照)；选择失效或跨会话时返回 None
+    :raises LookupError: 目标会话不存在或无权访问
+    :raises AgentHistoryConflictError: 会话实例或轮次参数冲突
+    """
+    service = service or get_configured_agent_chat_service()
+    persistence = persistence or get_configured_agent_chat_persistence()
+    try:
+        canonical_session = await build_web_agent_session_id_async(current_user, session_id, service)
+    except PermissionError as err:
+        raise LookupError("会话不存在或无权访问") from err
+    snapshot = await persistence.async_read_history_session(
+        session_id=canonical_session, user_id=str(current_user.id),
+    )
+    if snapshot is None:
+        raise LookupError("会话不存在或无权访问")
+    if snapshot.version.epoch != expected_display_epoch:
+        raise AgentHistoryConflictError("会话实例已变化，请重新读取")
+    parsed = agent_interaction.parse_agent_choice_callback(callback_data)
+    if parsed is None:
+        return None
+    request = agent_interaction.agent_interaction_manager.get_request(parsed[0], str(current_user.id))
+    if request is None or request.session_id != canonical_session:
+        return None
+    request_digest = agent_history_request_digest({
+        "kind": "callback",
+        "session_id": canonical_session,
+        "callback_data": callback_data,
+        "original_message_id": original_message_id,
+        "original_chat_id": original_chat_id,
+    })
+    admission = await persistence.async_admit_history(
+        version=snapshot.version,
+        client_turn_id=client_turn_id,
+        request_digest=request_digest,
+    )
+    selection_message_id = f"choice-selection-{request.request_id}"
+    if not admission.admitted:
+        replayed = _build_replayed_choice_data(
+            request, original_message_id=original_message_id, original_chat_id=original_chat_id,
+        )
+        if replayed is None:
+            return None
+        return replayed, selection_message_id, admission.snapshot
+    result = resolve_web_agent_choice_payload(callback_data, str(current_user.id))
+    if result is None or result.get("session_id") != canonical_session:
+        return None
+    result["original_message_id"] = original_message_id
+    result["original_chat_id"] = original_chat_id
+    receipt = _build_web_choice_receipt(admission.snapshot, selection_message_id, result["choice_selection"])
+    try:
+        committed = await persistence.async_commit_history_turn(
+            version=admission.snapshot.version,
+            client_turn_id=client_turn_id,
+            request_digest=request_digest,
+            messages=[receipt],
+        )
+    except Exception:
+        agent_interaction.agent_interaction_manager.finish_web_choice(
+            request.request_id, str(current_user.id), persisted=False,
+        )
+        raise
+    agent_interaction.agent_interaction_manager.finish_web_choice(
+        request.request_id, str(current_user.id), persisted=True,
+    )
+    return result, selection_message_id, committed
+
+
+async def build_web_agent_message_events_async(
     message: Message,
     *,
     owner_id: str,
-    prepared_audio_path: Optional[Path] = None,
 ) -> list[dict[str, Any]]:
     """
-    将 Agent 工具通知转换为当前用户的 Web SSE 事件。
+    将 Agent 工具通知转换为当前用户的 Web SSE 事件，异步转码和登记本地附件。
 
     :param message: 工具产生的通知消息
     :param owner_id: 当前接收通知的用户 ID
-    :param prepared_audio_path: 已准备好的语音文件路径
     :return: 前端可直接应用到当前助手消息的事件列表
     """
     events = []
@@ -1262,7 +1591,7 @@ def build_web_agent_message_events(
         image_path = Path(image_ref).expanduser()
         attachment = None
         if not image_ref.startswith(("http://", "https://", "data:", "blob:")):
-            attachment = register_web_agent_file(
+            attachment = await register_web_agent_file(
                 image_ref,
                 file_name=Path(image_ref).name,
                 kind="image",
@@ -1277,8 +1606,8 @@ def build_web_agent_message_events(
         events.append({"type": "attachment", "attachment": attachment})
 
     if message.voice_path:
-        audio_path = prepared_audio_path or Path(message.voice_path)
-        attachment = register_web_agent_file(
+        audio_path = await prepare_web_agent_audio_attachment_path_async(message.voice_path)
+        attachment = await register_web_agent_file(
             str(audio_path),
             file_name=audio_path.name,
             kind="audio",
@@ -1289,7 +1618,7 @@ def build_web_agent_message_events(
             events.append({"type": "attachment", "attachment": attachment})
 
     if message.file_path:
-        attachment = register_web_agent_file(
+        attachment = await register_web_agent_file(
             message.file_path,
             file_name=message.file_name or Path(message.file_path).name,
             owner_id=owner_id,
@@ -1298,28 +1627,6 @@ def build_web_agent_message_events(
             events.append({"type": "attachment", "attachment": attachment})
 
     return events
-
-
-async def build_web_agent_message_events_async(
-    message: Message,
-    *,
-    owner_id: str,
-) -> list[dict[str, Any]]:
-    """
-    异步构造当前用户的 WebAgent 通知，确保语音转码不占用事件循环。
-
-    :param message: 工具产生的通知消息
-    :param owner_id: 当前接收通知的用户 ID
-    :return: 前端可直接应用到当前助手消息的事件列表
-    """
-    prepared_audio_path = None
-    if message.voice_path:
-        prepared_audio_path = await prepare_web_agent_audio_attachment_path_async(message.voice_path)
-    return build_web_agent_message_events(
-        message,
-        owner_id=owner_id,
-        prepared_audio_path=prepared_audio_path,
-    )
 
 
 def build_web_agent_display_message_from_events(
@@ -1591,6 +1898,108 @@ async def _single_web_agent_event(event: dict[str, Any]) -> AsyncIterator[dict[s
     yield event
 
 
+def _build_traditional_replacements(
+    existing_messages_json: str,
+    display_messages: list[dict[str, Any]],
+) -> tuple[AgentHistoryMessageReplacement, ...]:
+    """
+    识别传统 message_update 命中的既有展示消息，构造精确的原子替换前置条件。
+
+    :param existing_messages_json: 准入事务读取到的当前展示 JSON
+    :param display_messages: 本轮准备提交的展示消息列表
+    :return: 命中既有消息身份的替换描述元组
+    """
+    try:
+        previous = json.loads(existing_messages_json)
+    except ValueError:
+        return ()
+    if not isinstance(previous, list):
+        return ()
+    previous_by_id = {
+        str(item["id"]): item for item in previous if isinstance(item, dict) and item.get("id")
+    }
+    replacements: list[AgentHistoryMessageReplacement] = []
+    for message in display_messages:
+        message_id = str(message.get("id") or "")
+        if message_id in previous_by_id:
+            replacements.append(
+                AgentHistoryMessageReplacement(
+                    message_id=message_id,
+                    expected_message_json=json.dumps(previous_by_id[message_id], ensure_ascii=False),
+                    replacement_message_json=json.dumps(message, ensure_ascii=False),
+                )
+            )
+    return tuple(replacements)
+
+
+def _attach_history_start_turn(
+    start_event: dict[str, Any],
+    history_turn: Optional[WebAgentHistoryTurnContext],
+    input_message_id: Optional[str],
+) -> dict[str, Any]:
+    """
+    在版本 2 流起始事件上附加已准入轮次信息及可选用户消息身份。
+
+    :param start_event: 基础 start 事件字典
+    :param history_turn: 版本 2 轮次准入上下文，旧版为 None
+    :param input_message_id: 本轮创建的用户展示消息 ID
+    :return: 补充 turn 字段后的 start 事件字典
+    """
+    if history_turn is None:
+        return start_event
+    turn_payload = dict(history_turn.turn_event)
+    if input_message_id:
+        turn_payload["input_message_id"] = input_message_id
+    return {**start_event, "turn": turn_payload}
+
+
+async def _persist_traditional_display_messages(
+    *,
+    session_id: str,
+    current_user: AgentChatPrincipal,
+    command: WebAgentStreamCommand,
+    display_messages: list[dict[str, Any]],
+    service: AgentChatService,
+    persistence: AgentChatPersistenceService,
+) -> None:
+    """
+    按协议版本提交传统命令流的展示消息与可选目标替换。
+
+    :param session_id: 规范服务端会话标识
+    :param current_user: 当前可信登录用户
+    :param command: 原始流式命令及可选版本 2 轮次上下文
+    :param display_messages: 本轮待提交展示消息列表
+    :param service: 会话查询服务
+    :param persistence: 共享持久化服务
+    """
+    history_turn = command.history_turn
+    if history_turn is not None:
+        replacements = _build_traditional_replacements(
+            history_turn.existing_messages_json, display_messages,
+        )
+        commit = AgentHistoryTurnCommit(
+            client_turn_id=history_turn.client_turn_id,
+            request_digest=history_turn.request_digest,
+            message_ids=tuple(str(item["id"]) for item in display_messages),
+        )
+        await persistence.async_commit_history_turns(
+            version=history_turn.version,
+            commits=(commit,),
+            messages=display_messages,
+            replacements=replacements,
+        )
+        return
+    await save_web_agent_display_snapshot(
+        session_id=session_id,
+        current_user=current_user,
+        messages=display_messages,
+        client_session_id=command.session_id or session_id,
+        service=service,
+        persistence=persistence,
+        append=True,
+    )
+
+
 def _build_traditional_web_agent_stream(
     *,
     command: WebAgentStreamCommand,
@@ -1604,76 +2013,94 @@ def _build_traditional_web_agent_stream(
 ) -> AsyncIterator[dict[str, Any]]:
     """
     构造传统消息链路的 WebAgent 事件流。
+
+    版本 2 输入与传统命令结果按原准入版本提交，并以稳定身份原子替换更新消息。
+    旧版调用继续追加展示快照。
     """
+    history_turn = command.history_turn
     user_attachments = build_web_agent_input_attachments(
         images=command.images,
         files=command.files,
         audio_refs=command.audio_refs,
     )
     display_messages = []
+    input_message_id: Optional[str] = None
     if command.echo_user:
-        display_messages.append(
-            build_web_agent_display_message(
-                role="user",
-                content=display_prompt or prompt,
-                attachments=user_attachments,
-            )
+        user_msg = build_web_agent_display_message(
+            role="user",
+            content=display_prompt or prompt,
+            attachments=user_attachments,
         )
+        input_message_id = str(user_msg["id"])
+        display_messages.append(user_msg)
 
-    async def event_generator() -> AsyncIterator[dict[str, Any]]:
+    ready = asyncio.Event()
+    events: list[dict[str, Any]] = []
+
+    async def collect_and_save() -> None:
         """
-        等待传统消息结果并投影为传输无关事件。
+        在同一个应用任务中收集和保存。展示就绪后立即通知 SSE，落库仍由该任务负责。
         """
-        yield {"type": "start", "session_id": session_id}
-        collection_task = asyncio.create_task(
-            collect_web_agent_traditional_events(
+        try:
+            collected = await collect_web_agent_traditional_events(
                 text=prompt,
                 current_user=current_user,
                 original_message_id=command.original_message_id,
                 original_chat_id=command.original_chat_id,
             )
+            display_messages.append(build_web_agent_display_message_from_events(collected))
+            events.extend(collected)
+        except Exception as err:
+            logger.error(f"WebAgent传统消息链路执行失败: {str(err)}", exc_info=True)
+            events.append({"type": "error", "message": "智能助手执行失败，请稍后重试"})
+            if history_turn is None:
+                return
+            display_messages.append(
+                build_web_agent_display_message(
+                    role="assistant", content="智能助手执行失败，请稍后重试", status="error",
+                )
+            )
+        finally:
+            ready.set()
+
+        try:
+            await _persist_traditional_display_messages(
+                session_id=session_id,
+                current_user=current_user,
+                command=command,
+                display_messages=display_messages,
+                service=service,
+                persistence=persistence,
+            )
+        except Exception as err:
+            logger.error(f"保存WebAgent传统消息快照失败: {str(err)}")
+
+    # 在返回响应前交给应用管理。关闭时若任务在首次调度前被取消，也要唤醒等待方。
+    owner = create_web_agent_background_task(
+        collect_and_save(), session_id=session_id, user_id=str(current_user.id),
+        epoch=history_turn.version.epoch if history_turn is not None else None,
+    )
+    owner.add_done_callback(lambda _: ready.set())
+
+    async def event_generator() -> AsyncIterator[dict[str, Any]]:
+        """
+        仅等待回执就绪，断线或取消读取不会向正在执行的命令传播取消。
+        """
+        yield _attach_history_start_turn(
+            {"type": "start", "session_id": session_id}, history_turn, input_message_id,
         )
         try:
-            while True:
+            while not ready.is_set():
                 try:
-                    events = await asyncio.wait_for(
-                        asyncio.shield(collection_task),
-                        timeout=WEB_AGENT_STREAM_HEARTBEAT_SECONDS,
-                    )
-                    break
+                    await asyncio.wait_for(ready.wait(), timeout=WEB_AGENT_STREAM_HEARTBEAT_SECONDS)
                 except asyncio.TimeoutError:
                     if await is_disconnected():
-                        collection_task.cancel()
                         return
                     yield {"type": "heartbeat"}
         except asyncio.CancelledError:
             return
-        finally:
-            if not collection_task.done():
-                collection_task.cancel()
-                await asyncio.gather(collection_task, return_exceptions=True)
-
-        display_messages.append(build_web_agent_display_message_from_events(events))
-
-        async def save_display_snapshot() -> None:
-            """
-            后台保存传统消息展示快照，不阻塞事件流终态。
-            """
-            try:
-                await save_web_agent_display_snapshot(
-                    session_id=session_id,
-                    current_user=current_user,
-                    messages=display_messages,
-                    client_session_id=command.session_id or session_id,
-                    service=service,
-                    persistence=persistence,
-                    append=True,
-                )
-            except Exception as err:
-                logger.error(f"保存WebAgent传统消息快照失败: {str(err)}")
-
-        create_web_agent_background_task(save_display_snapshot())
-        await asyncio.sleep(0)
+        if owner.cancelled():
+            return
         for event in events:
             yield copy.deepcopy(event)
             if await is_disconnected():
@@ -1681,6 +2108,153 @@ def _build_traditional_web_agent_stream(
         yield {"type": "done"}
 
     return event_generator()
+
+
+async def _commit_web_agent_history_turns(
+    *,
+    persistence: AgentChatPersistenceService,
+    version: Any,
+    turn_groups: list[tuple[str, str, list[dict[str, Any]]]],
+    messages: list[dict[str, Any]],
+) -> None:
+    """
+    将主运行及运行中补充消息的展示分组一次性原子提交到版本历史仓库。
+
+    :param persistence: 共享版本历史持久化服务
+    :param version: 准入绑定的会话实例
+    :param turn_groups: 每个输入对应的 (client_turn_id, request_digest, messages) 分组
+    :param messages: 本次运行的完整展示消息列表
+    """
+    commits = tuple(
+        AgentHistoryTurnCommit(
+            client_turn_id=cid,
+            request_digest=digest,
+            message_ids=tuple(str(item["id"]) for item in group),
+        )
+        for cid, digest, group in turn_groups
+        if group
+    )
+    await persistence.async_commit_history_turns(
+        version=version,
+        commits=commits,
+        messages=messages,
+    )
+
+
+async def _replay_web_agent_turn_events(
+    session_id: str,
+    turn_event: dict[str, Any],
+) -> AsyncIterator[dict[str, Any]]:
+    """
+    并发重入命中已准入轮次时，仅输出带 replayed 回执的 start 与 done 事件。
+    """
+    yield {"type": "start", "session_id": session_id, "turn": turn_event}
+    yield {"type": "done"}
+
+
+async def _admit_web_agent_turn(
+    *,
+    command: WebAgentStreamCommand,
+    session_id: str,
+    admit_history_turn: Optional[
+        Callable[[], Awaitable[tuple[Optional[WebAgentHistoryTurnContext], Optional[dict[str, Any]]]]]
+    ],
+) -> tuple[WebAgentStreamCommand, Optional[WebAgentStreamResult]]:
+    """
+    在输入校验与音频准备全部通过后执行版本 2 延迟准入，并发重复直接返回回放流。
+    """
+    if command.history_turn is not None or admit_history_turn is None:
+        return command, None
+    history_turn, replay_turn = await admit_history_turn()
+    if replay_turn is not None:
+        return command, WebAgentStreamResult(
+            events=_replay_web_agent_turn_events(session_id, replay_turn),
+        )
+    return replace(command, history_turn=history_turn), None
+
+
+async def _prepare_traditional_web_agent_stream_result(
+    *,
+    command: WebAgentStreamCommand,
+    current_user: AgentChatPrincipal,
+    session_id: str,
+    prompt: str,
+    display_prompt: str,
+    service: AgentChatService,
+    persistence: AgentChatPersistenceService,
+    is_disconnected: Callable[[], Awaitable[bool]],
+    admit_history_turn: Optional[
+        Callable[[], Awaitable[tuple[Optional[WebAgentHistoryTurnContext], Optional[dict[str, Any]]]]]
+    ],
+) -> WebAgentStreamResult:
+    """
+    校验传统命令权限与命令名后再执行版本 2 准入，并构造传统命令事件流。
+    """
+    denied_message = ensure_web_agent_command_allowed(current_user)
+    if denied_message:
+        return WebAgentStreamResult(events=_single_web_agent_event({"type": "error", "message": denied_message}))
+    unknown_command_message = get_web_agent_unknown_command_message(prompt)
+    if unknown_command_message:
+        return WebAgentStreamResult(
+            events=_single_web_agent_event({"type": "error", "message": unknown_command_message})
+        )
+    command, replay_result = await _admit_web_agent_turn(
+        command=command,
+        session_id=session_id,
+        admit_history_turn=admit_history_turn,
+    )
+    if replay_result is not None:
+        return replay_result
+    return WebAgentStreamResult(
+        events=_build_traditional_web_agent_stream(
+            command=command,
+            current_user=current_user,
+            session_id=session_id,
+            prompt=prompt,
+            display_prompt=display_prompt,
+            service=service,
+            persistence=persistence,
+            is_disconnected=is_disconnected,
+        )
+    )
+
+
+async def _prepare_agent_prompt_input(
+    *,
+    command: WebAgentStreamCommand,
+    current_user: AgentChatPrincipal,
+    manager: Any,
+    prompt: str,
+    display_prompt: str,
+) -> tuple[str, str, Optional[str], Optional[WebAgentStreamResult]]:
+    """
+    校验智能助手启用状态、就绪状态与音频转写结果；任一前置失败均不触发版本 2 准入。
+    """
+    if not get_api_runtime_config_snapshot().ai_agent_enable:
+        return prompt, display_prompt, None, WebAgentStreamResult(
+            events=_single_web_agent_event({"type": "error", "message": "智能助手未启用，请先在系统设置中开启。"})
+        )
+    if manager is None:
+        return prompt, display_prompt, None, WebAgentStreamResult(
+            events=_single_web_agent_event({"type": "error", "message": "智能助手服务尚未就绪，请稍后重试。"})
+        )
+    transcript = await transcribe_web_agent_audio_input(
+        command.audio_refs,
+        owner_id=str(current_user.id),
+    )
+    prompt = merge_web_agent_prompt_with_transcript(prompt, transcript)
+    display_prompt = merge_web_agent_prompt_with_transcript(display_prompt, transcript)
+    if not prompt and command.audio_refs and not command.images and not command.files:
+        return prompt, display_prompt, transcript, WebAgentStreamResult(
+            events=_single_web_agent_event({"type": "error", "message": "语音识别失败，请稍后重试。"})
+        )
+    if not prompt and not command.images and not command.files and not command.audio_refs:
+        return prompt, display_prompt, transcript, WebAgentStreamResult(
+            events=_single_web_agent_event(
+                {"type": "error", "message": "请输入要发送给智能助手的内容或选择附件。"}
+            )
+        )
+    return prompt, display_prompt, transcript, None
 
 
 async def build_web_agent_stream(
@@ -1691,9 +2265,15 @@ async def build_web_agent_stream(
     protected_transport_supported: bool,
     service: Optional[AgentChatService] = None,
     persistence: Optional[AgentChatPersistenceService] = None,
+    admit_history_turn: Optional[
+        Callable[[], Awaitable[tuple[Optional[WebAgentHistoryTurnContext], Optional[dict[str, Any]]]]]
+    ] = None,
 ) -> WebAgentStreamResult:
     """
     编排 WebAgent 会话、传统消息、音频输入、事件投影与展示持久化。
+
+    版本 2 准入发生在输入校验、服务就绪检查与音频准备之后，重复轮次只返回原持久化回执。
+    旧版请求继续沿用原有业务分支。
     """
     prompt = command.text.strip()
     display_prompt = (command.display_text or command.text).strip()
@@ -1759,66 +2339,41 @@ async def build_web_agent_stream(
         is_web_agent_traditional_message(prompt) or has_web_agent_traditional_interaction(str(current_user.id), command.original_chat_id)
     )
     if is_traditional_message:
-        denied_message = ensure_web_agent_command_allowed(current_user)
-        if denied_message:
-            return WebAgentStreamResult(events=_single_web_agent_event({"type": "error", "message": denied_message}))
-        unknown_command_message = get_web_agent_unknown_command_message(prompt)
-        if unknown_command_message:
-            return WebAgentStreamResult(
-                events=_single_web_agent_event({"type": "error", "message": unknown_command_message})
-            )
-        return WebAgentStreamResult(
-            events=_build_traditional_web_agent_stream(
-                command=command,
-                current_user=current_user,
-                session_id=session_id,
-                prompt=prompt,
-                display_prompt=display_prompt,
-                service=service,
-                persistence=persistence,
-                is_disconnected=is_disconnected,
-            )
+        return await _prepare_traditional_web_agent_stream_result(
+            command=command,
+            current_user=current_user,
+            session_id=session_id,
+            prompt=prompt,
+            display_prompt=display_prompt,
+            service=service,
+            persistence=persistence,
+            is_disconnected=is_disconnected,
+            admit_history_turn=admit_history_turn,
         )
 
-    if not get_api_runtime_config_snapshot().ai_agent_enable:
-        return WebAgentStreamResult(
-            events=_single_web_agent_event({"type": "error", "message": "智能助手未启用，请先在系统设置中开启。"})
+    prompt, display_prompt, transcript, prep_error = await _prepare_agent_prompt_input(
+        command=command,
+        current_user=current_user,
+        manager=manager,
+        prompt=prompt,
+        display_prompt=display_prompt,
+    )
+    if prep_error is not None:
+        return prep_error
+    if not is_secret_confirmation_control:
+        command, replay_result = await _admit_web_agent_turn(
+            command=command,
+            session_id=session_id,
+            admit_history_turn=admit_history_turn,
         )
-    if manager is None:
-        return WebAgentStreamResult(
-            events=_single_web_agent_event(
-                {
-                    "type": "error",
-                    "message": "智能助手服务尚未就绪，请稍后重试。",
-                }
-            )
-        )
+        if replay_result is not None:
+            return replay_result
     from app.application.messaging.webagent.stream import (
         WebAgentStreamDependencies,
         _build_steering_ack_stream,
         build_agent_web_agent_stream,
         submit_web_agent_steering,
     )
-
-    transcript = await transcribe_web_agent_audio_input(
-        command.audio_refs,
-        owner_id=str(current_user.id),
-    )
-    prompt = merge_web_agent_prompt_with_transcript(prompt, transcript)
-    display_prompt = merge_web_agent_prompt_with_transcript(display_prompt, transcript)
-    if not prompt and command.audio_refs and not command.images and not command.files:
-        return WebAgentStreamResult(
-            events=_single_web_agent_event({"type": "error", "message": "语音识别失败，请稍后重试。"})
-        )
-    if not prompt and not command.images and not command.files and not command.audio_refs:
-        return WebAgentStreamResult(
-            events=_single_web_agent_event(
-                {
-                    "type": "error",
-                    "message": "请输入要发送给智能助手的内容或选择附件。",
-                }
-            )
-        )
     # 活动 Agent 运行内的补充输入走同一张图；无活动运行时才创建新一轮。
     steering_message = None if command.choice_selection else await submit_web_agent_steering(
         manager=manager,
@@ -1828,10 +2383,15 @@ async def build_web_agent_stream(
         images=command.images,
         files=command.files,
         audio_refs=command.audio_refs,
+        history_turn=(None if is_secret_confirmation_control else command.history_turn),
     )
     if steering_message is not None:
         return WebAgentStreamResult(
-            events=_build_steering_ack_stream(session_id=session_id, message=steering_message),
+            events=_build_steering_ack_stream(
+                session_id=session_id,
+                message=steering_message,
+                history_turn=(None if is_secret_confirmation_control else command.history_turn),
+            ),
             control="steering",
         )
 
@@ -1847,9 +2407,13 @@ async def build_web_agent_stream(
         ),
         save_display_snapshot=save_web_agent_display_snapshot,
         split_output=split_web_agent_output,
-        create_background_task=create_web_agent_background_task,
+        create_background_task=partial(
+            create_web_agent_background_task, session_id=session_id, user_id=str(current_user.id),
+            epoch=command.history_turn.version.epoch if command.history_turn is not None else None,
+        ),
         source=WEB_AGENT_SOURCE,
         heartbeat_seconds=WEB_AGENT_STREAM_HEARTBEAT_SECONDS,
+        commit_history_turns=_commit_web_agent_history_turns,
     )
     return WebAgentStreamResult(
         events=build_agent_web_agent_stream(
@@ -1865,6 +2429,7 @@ async def build_web_agent_stream(
             persistence=persistence,
             is_disconnected=is_disconnected,
             dependencies=stream_dependencies,
+            history_turn=(None if is_secret_confirmation_control else command.history_turn),
         ),
         control=("secret-confirmation" if is_secret_confirmation_control else None),
     )
