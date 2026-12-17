@@ -73,6 +73,7 @@ if [[ "$1" != --deploy && "$1" != --control ]]; then
 fi
 
 log_dir=/var/log/mp-media-update
+scratch=/var/cache/mp-media-update
 lock=/run/lock/mp-media-update.lock
 if [[ "$1" == --control ]]; then
     case "$2" in
@@ -127,10 +128,23 @@ rollback_image() {
     fi
 }
 
+# The same flock protects clean, foreground and systemd operations. Only
+# remove our own temporary trees. Do not scan unrelated /tmp directories.
+clean_scratch() {
+    local dir
+    [[ ! -L "$scratch" ]] || return 1
+    install -d -m 0700 "$scratch"
+    for dir in "$scratch"/run-????????; do
+        [[ -d "$dir" && ! -L "$dir" && -O "$dir" ]] || continue
+        rm -rf --one-file-system -- "$dir"
+        echo STALE_UPDATE_TEMP_REMOVED=YES
+    done
+}
+
 perform_operation() {
     if [[ "$1" == --control ]]; then
         case "$2" in
-            --clean) prepare_space force ;;
+            --clean) clean_scratch; prepare_space force ;;
             --rollback) rollback_image ;;
         esac
         return
@@ -143,7 +157,11 @@ perform_operation() {
     unset MP_PLUGIN_REPO MP_PLUGIN_COMMIT MP_PLUGIN_VERSION MP_FRONTEND_VERSION MP_RESOURCES_COMMIT MP_FRONTEND_SHA256
     export NO_PROXY=localhost,127.0.0.1,::1,emby,moviepilot
     export no_proxy="$NO_PROXY"
+    clean_scratch
     prepare_space
+    TMPDIR="$(mktemp -d "$scratch/run-XXXXXXXX")"
+    export TMPDIR
+    trap 'rm -rf --one-file-system -- "$TMPDIR"' EXIT
     old_previous="$(image_id moviepilot-local:media-previous)"
     bash "$here/update.sh" --published-base --start
     # A replaced rollback image may now be dangling. Never force-remove tagged or in-use images.

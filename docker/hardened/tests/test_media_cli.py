@@ -24,6 +24,7 @@ class MediaCLI(unittest.TestCase):
             shutil.copy(HERE / name, self.here)
         self.cli.write_text((HERE / self.cli.name).read_text().replace(
             "$EUID == 0", "1 == 1").replace("/var/log/mp-media-update", str(self.root / "logs"))
+            .replace("/var/cache/mp-media-update", str(self.root / "scratch"))
             .replace("/run/lock/mp-media-update.lock", str(self.root / "lock")))
         self.stub("git", """
 case "$1" in
@@ -107,6 +108,23 @@ echo PROXY_RESTORED
         (self.root / "proxy").write_text("invalid\n")
         self.invoke("--deploy", "0" * 39 + "1", rc=2)
         self.assertNotIn("docker ", self.trace.read_text())
+
+    def test_interrupted_download_and_stale_scratch(self):
+        (self.root / "proxy").write_text("http://proxy:8000\n")
+        (self.here / "update.sh").write_text('touch "$TMPDIR/part" "$TMPDIR/image.tar"\nexit 130\n')
+        self.invoke("--deploy", "0" * 39 + "1", rc=130)
+        scratch = self.root / "scratch"
+        self.assertEqual(list(scratch.iterdir()), [])
+        stale = scratch / "run-abcdefgh"
+        stale.mkdir()
+        (stale / "image.tar").touch()
+        keep = scratch / "unrelated"
+        keep.mkdir()
+        (scratch / "run-12345678").symlink_to(keep)
+        self.invoke("--control", "--clean")
+        self.assertFalse(stale.exists())
+        self.assertTrue(keep.is_dir())
+        self.assertTrue((scratch / "run-12345678").is_symlink())
 
     def test_clean_without_update(self):
         self.invoke("--clean")
