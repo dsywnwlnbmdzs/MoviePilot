@@ -209,6 +209,37 @@ esac
         self.invoke("--control", "--clean", rc=1)
         self.assertNotIn("image rm", self.trace.read_text())
 
+    def test_retire_previous_base_only_after_verified_migration(self):
+        self.env.update(OLD="sha256:8d8381e23d06" + "0" * 52, ACTIVE="sha256:" + "9" * 64,
+                        KEY="b" * 64)
+        self.stub("docker", """
+case "$*" in
+    "info "*) echo /tmp ;;
+    "image inspect "*":base") echo "$OLD" ;;
+    "image inspect "*":media") echo "$ACTIVE" ;;
+    "image inspect "*":media-previous") echo previous ;;
+    "image inspect "*":runtime") echo "${RUNTIME_KEY:-$KEY}" ;;
+    "image inspect "*"$ACTIVE") echo "$KEY" ;;
+    "ps -q "*) echo "$HEALTHY" ;;
+    "ps -aq "*) echo "$OLD_CONTAINER" ;;
+esac
+""")
+        for healthy, reference, runtime, retire in (
+            ("", "", "", False), ("running", "stopped", "", False),
+            ("running", "", "different", False), ("running", "", "", True)
+        ):
+            self.trace.write_text("")
+            self.env.update(HEALTHY=healthy, OLD_CONTAINER=reference, RUNTIME_KEY=runtime)
+            self.invoke("--control", "--clean")
+            removals = [line for line in self.trace.read_text().splitlines() if line.startswith("docker image rm")]
+            self.assertEqual(removals, ["docker image rm --no-prune moviepilot-local:base"] if retire else [])
+
+    def test_disk_single_mount(self):
+        self.invoke("--control", "--disk")
+        # Both paths on the same test filesystem should produce one df row.
+        if os.stat("/").st_dev == os.stat("/tmp").st_dev:
+            self.assertIn("df -h /", self.trace.read_text().splitlines())
+
     def test_clean_without_update(self):
         self.invoke("--clean")
         self.assertNotIn("git ", self.trace.read_text())

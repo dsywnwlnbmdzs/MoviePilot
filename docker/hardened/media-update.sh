@@ -11,7 +11,7 @@ MoviePilot 媒体服务管理
   --status       查看任务状态和最近结果
   --logs         查看最近的操作日志，任务运行时持续跟踪（Ctrl+C 退出查看）
   --disk         查看文件系统及 Docker 空间占用
-  --clean        清理无标签且无容器引用的旧 MP 镜像、已知试验镜像和未使用的 Docker 构建缓存
+  --clean        清理无标签且无容器引用的旧 MP 镜像、已迁移的旧基础镜像标签、试验镜像及未使用的 Docker 构建缓存
   --rollback     切换到上一版 MoviePilot 镜像并验证，不回退数据库
   -h, --help     显示本帮助（默认）
 
