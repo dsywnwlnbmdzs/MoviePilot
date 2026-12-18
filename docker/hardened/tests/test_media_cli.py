@@ -174,6 +174,72 @@ echo PROXY_RESTORED
         self.assertTrue(keep.is_dir())
         self.assertTrue((scratch / "run-12345678").is_symlink())
 
+    def test_only_unused_unreferenced_mp_images_are_removed(self):
+        ids = ["sha256:" + letter * 64 for letter in "abcdef"]
+        self.env["IMAGES"] = "\n".join(ids)
+        self.env["REV"] = "a" * 40
+        self.stub("docker", """
+case "$*" in
+    "info "*) echo /tmp ;;
+    "image ls "*) echo "$IMAGES" ;;
+    "ps "*ancestor=sha256:bb*) echo stopped_container ;;
+    "image inspect "*sha256:cc*) echo "1 0 $REV $REV" ;;
+    "image inspect "*sha256:dd*) echo "0 1 $REV $REV" ;;
+    "image inspect "*sha256:ee*) echo "0 0 $REV <no value>" ;;
+    "image inspect "*sha256:*) echo "0 0 $REV $REV" ;;
+esac
+""")
+        output = self.invoke("--control", "--clean")
+        calls = self.trace.read_text().splitlines()
+        self.assertEqual([c for c in calls if c.startswith("docker image rm")],
+                         ["docker image rm --no-prune " + ids[i] for i in (0, 5)])
+        self.assertIn("OLD_MEDIA_REMOVED_COUNT=2", output)
+        self.assertIn("docker ps -aq --filter ancestor=" + ids[1], calls)
+        self.assertTrue(any("dangling=true" in c and "label=org.moviepilot.cloudsubscribe.revision" in c
+                            for c in calls))
+
+    def test_fail_closed_if_container_inventory_is_unavailable(self):
+        self.stub("docker", """
+case "$*" in
+    "info "*) echo /tmp ;;
+    "image ls "*) printf 'sha256:%064d\\n' 1 ;;
+    "ps "*) exit 1 ;;
+esac
+""")
+        self.invoke("--control", "--clean", rc=1)
+        self.assertNotIn("image rm", self.trace.read_text())
+
+    def test_retire_previous_base_only_after_verified_migration(self):
+        self.env.update(OLD="sha256:8d8381e23d06" + "0" * 52, ACTIVE="sha256:" + "9" * 64,
+                        KEY="b" * 64)
+        self.stub("docker", """
+case "$*" in
+    "info "*) echo /tmp ;;
+    "image inspect "*":base") echo "$OLD" ;;
+    "image inspect "*":media") echo "$ACTIVE" ;;
+    "image inspect "*":media-previous") echo previous ;;
+    "image inspect "*":runtime") echo "${RUNTIME_KEY:-$KEY}" ;;
+    "image inspect "*"$ACTIVE") echo "$KEY" ;;
+    "ps -q "*) echo "$HEALTHY" ;;
+    "ps -aq "*) echo "$OLD_CONTAINER" ;;
+esac
+""")
+        for healthy, reference, runtime, retire in (
+            ("", "", "", False), ("running", "stopped", "", False),
+            ("running", "", "different", False), ("running", "", "", True)
+        ):
+            self.trace.write_text("")
+            self.env.update(HEALTHY=healthy, OLD_CONTAINER=reference, RUNTIME_KEY=runtime)
+            self.invoke("--control", "--clean")
+            removals = [line for line in self.trace.read_text().splitlines() if line.startswith("docker image rm")]
+            self.assertEqual(removals, ["docker image rm --no-prune moviepilot-local:base"] if retire else [])
+
+    def test_disk_single_mount(self):
+        self.invoke("--control", "--disk")
+        # Both paths on the same test filesystem should produce one df row.
+        if os.stat("/").st_dev == os.stat("/tmp").st_dev:
+            self.assertIn("df -h /", self.trace.read_text().splitlines())
+
     def test_clean_without_update(self):
         self.invoke("--clean")
         self.assertNotIn("git ", self.trace.read_text())
