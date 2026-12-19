@@ -115,7 +115,7 @@ if ! $published && ! $key_only; then
 fi
 git -C "$work/plugin" init -q
 if [ -n "${MP_PLUGIN_REPO:-}" ]; then
-    git -C "$work/plugin" fetch --no-tags "$MP_PLUGIN_REPO" "$plugin_commit"
+    git -C "$work/plugin" fetch --update-shallow --no-tags "$MP_PLUGIN_REPO" "$plugin_commit"
 else
     git -C "$work/plugin" fetch --depth=1 https://github.com/dsywnwlnbmdzs/MoviePilot-Plugins.git "$plugin_commit"
 fi

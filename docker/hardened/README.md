@@ -27,7 +27,12 @@ Do not deploy as a production release yet.
 
 ## Stable updates
 
-Fast-forward the local security/hardened checkout, then run `sudo bash docker/hardened/update.sh --start`. The checked-in build pins select CloudSubscribe, the frontend digest and the resources revision. Compatible local bases are reused automatically. Add `--require-cached-base` to stop before any rebuild if the existing base is incompatible. The new base for v3.3.6 includes pypinyin.
+已安装新版脚本后，日常更新只需执行 `sudo bash ~/MoviePilot/docker/hardened/update.sh --start`。首次使用先在干净的 `security/hardened` 工作区执行 `git pull --ff-only origin security/hardened`。如存在本地改动，先检查和保留改动，不要强制重置。
+
+- 仅跟踪自有 MoviePilot、MoviePilot-Plugins 两个仓库的 `security/hardened`。按两个提交和容器健康状态判断是否更新，同版本号的新插件提交也会构建。只快进 MP 工作区，插件版本从对应提交的 package.v2.json 读取。获取失败时退出，不回退到旧固定值。
+- 使用 linux/amd64 已发布运行层，命中缓存时直接复用。候选镜像通过离线检查才会更新 moviepilot 服务，启动验证失败后沿用原有镜像回退流程。镜像回退不会还原数据库。
+- `--check` 只查询，不更改检出版本、镜像或服务。前后两个仓库的目标提交分别显示为 TARGET_MP 和 TARGET_COMMIT。`--status` 只检查本机默认容器。`--history` 显示最近 30 次已验证成功的更新，记录从本版开始。
+- 无参数运行仍只构建候选。`--published-base --start` 同样走自动更新。显式设置 MP_PLUGIN_COMMIT 或 MP_PLUGIN_REPO、恢复候选和其他高级构建参数仍走底层构建脚本。固定构建使用 `build.sh`。
 
 Use `bash docker/hardened/update.sh --with-upstream` only to build a preview in temporary checkouts. This mode rejects startup options. Merge reviewed upstream changes through GitHub and update build pins before deployment.
 
@@ -49,7 +54,7 @@ Low-space builds: the hardened fork now sets the initial base venv COPY mode to 
 
 Resume after an offline smoke-test failure: `sudo bash docker/hardened/build.sh --resume-candidate --start` checks the already-built candidate's immutable image ID and source/CloudSubscribe/base-input labels, and only accepts an ancestor source revision whose runtime inputs are unchanged. Host-only installer, resume helper, documentation and test changes are permitted. It skips frontend, browser downloads and all Docker builds. The offline smoke process remains UID/GID 1000 with no network and now receives an isolated writable temporary HOME at /moviepilot, matching the directory ownership normally prepared by the entrypoint. The same smoke and Compose/startup gates still apply. Local regression: seven tests passed with real temporary Git repositories and simulated Docker commands; actual candidate smoke, permissions and startup still require host execution.
 
-Plugin update: CloudSubscribe 1.7.15 is pinned to 0e8cc237adc80a0ed08373a0746ede235a5ef467. Use `--require-cached-base` to refuse a full MP base rebuild on plugin-only updates; it accepts a reviewed ancestor base only when runtime source and resource/frontend pins match, ignoring a narrow list of host installer/test/documentation files. It still builds the updated plugin frontend/overlay and runs the normal offline checks. Existing candidate labels can reference a compatible ancestor base. Seven real-Git/mocked-Docker regression cases passed for base compatibility and resume; actual Docker rebuild and Emby account tests remain unverified. Enable deletion linkage explicitly in CloudSubscribe notifications; the scoped plugin supports single-file administrator deletion via 8097 only, with Webhooks used for synchronization, not destructive operations.
+For manual builds, use `--require-cached-base` to refuse a full MP base rebuild on plugin-only updates; it accepts a reviewed ancestor base only when runtime source and resource/frontend pins match, ignoring a narrow list of host installer/test/documentation files. It still builds the updated plugin frontend/overlay and runs the normal offline checks. Existing candidate labels can reference a compatible ancestor base. Seven real-Git/mocked-Docker regression cases passed for base compatibility and resume; actual Docker rebuild and Emby account tests remain unverified. Enable deletion linkage explicitly in CloudSubscribe notifications; the scoped plugin supports single-file administrator deletion via 8097 only, with Webhooks used for synchronization, not destructive operations.
 
 Internal media proxy correction: the Emby readiness curl explicitly ignores curlrc and all proxy environment variables for its fixed internal endpoint, while still requiring an actual valid Emby public-info response. The Compose runtime sets both NO_PROXY and no_proxy for the two service names, loopback and the configured LAN bind address, preserving caller-provided exclusions; it does not disable or redirect external proxy traffic. These deployment-only files are eligible for cached base reuse. Four isolated probe regressions passed; Docker runtime and other application-configured proxies still require host verification.
 
@@ -75,7 +80,7 @@ Logs: EMBY302=SOURCE_CACHE_HIT, CACHE_HIT, CLIENT_PATH_8097, CDN_HEAD_FINAL, CDN
 
 运行 `build.sh --require-cached-base` 时，首先检查基础镜像兼容性；不兼容会输出 `CACHED_BASE_PREFLIGHT=INCOMPATIBLE` 并在下载浏览器、构建前端或启动 Docker build 之前退出，不会清理现有镜像或启动服务。兼容则输出 `CACHED_BASE_PREFLIGHT=OK`，随后只构建候选覆盖层。
 
-`--resume-candidate` 只用于 MP 提交、插件 SHA、依赖与覆盖层全部匹配的现有候选镜像；旧 1.7.23 候选不能冒充 1.7.24。不要用 `--start` 部署尚未通过离线回归和实际播放器验收的候选。当前默认插件锁定 1.7.24 / `e28303dec2a558f9857df178404d5436449dffe9`。
+`--resume-candidate` 只用于 MP 提交、插件 SHA、依赖与覆盖层全部匹配的现有候选镜像；旧 1.7.23 候选不能冒充 1.7.24。不要用 `--start` 部署尚未通过离线回归和实际播放器验收的候选。固定构建的默认值见 build.sh。
 
 ### 文件管理与 STRM 联动
 
