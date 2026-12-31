@@ -87,3 +87,7 @@ Logs: EMBY302=SOURCE_CACHE_HIT, CACHE_HIT, CLIENT_PATH_8097, CDN_HEAD_FINAL, CDN
 在网盘订阅助手的「转存设置 → STRM 与元数据」开启「MP 文件管理改名、删除同步 STRM」并保存。默认关闭。需要同时更新 MP 和插件，启用分盘 STRM、生成及播放代理，并在 MP 与插件中连接同一 115 账号。若要通知 Emby，请启用媒体服务器刷新并选择对应服务。
 
 仅处理 MP 文件管理器中 115 媒体根目录下的条目。改名后在后台核对新路径、账号及文件标识。删除前需读取目标，删除大目录会增加等待时间。插件只移除已确认删除且两份索引、签名与路径均匹配的本地 STRM。清理腾空的非分类目录仍由「自动清理失效 STRM」控制。可在 MP 日志检索「文件管理」与「文件管理联动」，在插件扫描历史查看文件明细。进程重启不重放未完成事件，遇到跳过或冲突时请检查索引及本地文件。
+
+### 影栈接管 Emby 后更新 MoviePilot
+
+影栈在原状态目录创建 `.cinevault-emby-managed` 标记后，通过本目录的构建或统一更新脚本启动时只更新 MoviePilot。脚本保留 MP 健康检查及 CloudSubscribe 运行版本核验，跳过旧 Emby 目录和旧服务。没有该标记时仍启用原双服务流程。不要用没有指定服务的 `docker compose up` 重建整个旧项目。需要手动启动时使用 `docker compose up -d --no-deps moviepilot`。回交 Emby 时由影栈脚本移除标记。
