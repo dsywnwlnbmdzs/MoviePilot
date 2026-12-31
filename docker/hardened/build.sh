@@ -221,7 +221,15 @@ if $start; then
     # Separate fresh defaults: never migrate, remove or chmod old installations.
     export STATE_DIR="${STATE_DIR:-/opt/mp-media}"
     export STRM_DIR="${STRM_DIR:-$STATE_DIR/strm}"
-    for directory in "$STATE_DIR/moviepilot" "$STATE_DIR/emby" "$STRM_DIR"; do
+    # 影栈接管后，禁止重新创建旧 Emby 目录或启动第二个实例。
+    media_dirs=("$STATE_DIR/moviepilot" "$STRM_DIR")
+    external_emby=false
+    if [[ -f "$STATE_DIR/.cinevault-emby-managed" ]]; then
+        external_emby=true
+    else
+        media_dirs+=("$STATE_DIR/emby")
+    fi
+    for directory in "${media_dirs[@]}"; do
         if [ -L "$directory" ]; then
             echo "Refusing a symlink state directory." >&2
             exit 1
@@ -247,6 +255,27 @@ if $start; then
             docker tag moviepilot-local:media moviepilot-local:media-previous
         fi
         docker tag "$candidate" moviepilot-local:media
+    fi
+    if $external_emby; then
+        echo EMBY_MANAGED_BY=CINEVAULT
+        # 仅等待 MP 就绪，保留插件文件和运行版本核验。
+        start_mp_only() {
+            local -a mp=(docker compose -f "$compose_file")
+            "${mp[@]}" up -d --no-deps --wait --wait-timeout 240 moviepilot &&
+                "${mp[@]}" exec -T moviepilot sh -c \
+                    'test -f /app/app/plugins/cloudsubscribe/__init__.py && test -f /app/app/plugins/cloudsubscribe/dist/assets/remoteEntry.js'
+        }
+        if start_mp_only &&
+           python3 "$root/docker/hardened/deployment_check.py" verify-running "$compose_file" "$plugin_commit" "$plugin_version"; then
+            echo LOCAL_MEDIA_SERVICES_STARTED=YES
+            exit 0
+        fi
+        if [[ -n "$current_image" && "$current_image" != "$candidate_image" ]]; then
+            docker tag "$current_image" moviepilot-local:media
+            start_mp_only
+            echo IMAGE_ROLLBACK=OK
+        fi
+        exit 1
     fi
     if $published; then
         start_published
